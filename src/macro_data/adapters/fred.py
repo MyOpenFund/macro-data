@@ -189,7 +189,7 @@ class FredAdapter:
             period_start = _day(o["date"], f"{key}.date")
             end = _day(o.get("realtime_end", REALTIME_END), f"{key}.realtime_end")
             raw = o["value"]
-            if raw == ".":
+            if raw == "." or str(raw).strip().lower() == "nan":
                 value, status = None, "withdrawn"
             else:
                 try:

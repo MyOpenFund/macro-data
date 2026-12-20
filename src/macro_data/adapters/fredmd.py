@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import csv
 import io
+import math
 import re
 import zipfile
 from collections.abc import Iterator
@@ -150,6 +151,8 @@ def _parse_csv(name: str, payload: bytes, outer: str) -> list[dict]:
                 value = float(cell)
             except ValueError as exc:
                 raise ParseError(f"{name}: {n} {period}: {cell!r} is not a number") from exc
+            if math.isnan(value):
+                continue  # a NaN cell is a missing value, as an empty one
             out.append(
                 {
                     "source_code": SOURCE,

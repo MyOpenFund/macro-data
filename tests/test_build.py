@@ -185,7 +185,9 @@ def test_deleted_then_restored(archive):
         (217.1, "ok"),
     ]
     assert got[1]["valid_date"] == date(2008, 9, 1)
-    assert got[1]["known_at"].date() == date(2009, 1, 16)
+    # a deletion is dated at the end of its day, St. Louis time
+    assert got[1]["known_at"] == utc(2009, 1, 17, 5, 59, 59)
+    assert got[1]["known_at_basis"] == "date_end_of_day"
 
 
 def test_alfred_calendar_mismatch_keeps_later(archive):
@@ -345,3 +347,93 @@ def test_build_catalog_rows():
         redistribution={("alfred", "CPILFESL"): "open"},
     )
     assert {r["provider_key"]: r for r in t2.to_pylist()}["CPILFESL"]["redistribution"] == "open"
+
+
+# Regression tests from the Task 9 review (look-ahead and rerun stability).
+
+
+def test_tier_b_new_period_not_dated_before_previous_capture(archive):
+    capture(archive, {"2026-09": 2.1}, utc(2026, 10, 2))
+    capture(archive, {"2026-09": 2.1}, utc(2026, 11, 10))
+    capture(archive, {"2026-09": 2.1, "2026-10": 2.3}, utc(2026, 11, 12))
+    cal = {("eurostat.euro_indicators", date(2026, 11, 3)): utc(2026, 11, 3, 10)}
+    (r,) = rows_for(build(archive, source="eurostat", release_calendar=cal), "2026-10")
+    assert r["known_at"] == utc(2026, 11, 12) and r["known_at_basis"] == "fetch_time"
+
+
+def test_tier_b_first_capture_never_calendar_dated(archive):
+    capture(archive, {"2026-10": 2.3}, utc(2026, 11, 12))
+    cal = {("eurostat.euro_indicators", date(2026, 11, 3)): utc(2026, 11, 3, 10)}
+    (r,) = build(archive, source="eurostat", release_calendar=cal).table.to_pylist()
+    assert r["known_at"] == utc(2026, 11, 12)
+
+
+def _md(archive, name, value, at):
+    csv = f"sasdate,RPI\nTransform:,5\n1/1/1959,{value}\n".encode()
+    archive.put(FetchResult("fredmd", name, "vintage", csv, "t", at, "ok"))
+
+
+def test_fredmd_revised_file_fetched_first_never_month_end(archive):
+    _md(archive, "2026-rev-08-md.csv", 1.5, utc(2026, 12, 1, 0, 0, 0))
+    _md(archive, "2026-08-md.csv", 1.0, utc(2026, 12, 1, 0, 0, 1))
+    got = sorted(build(archive, source="fredmd").table.to_pylist(), key=lambda r: r["known_at"])
+    assert [(r["value"], r["known_at_basis"]) for r in got] == [
+        (1.0, "vintage_month_end"),
+        (1.5, "fetch_time"),
+    ]
+
+
+def test_fredmd_late_revised_file_keeps_published_rows(archive):
+    _md(archive, "2026-08-md.csv", 1.0, utc(2026, 10, 1))
+    _md(archive, "2026-09-md.csv", 2.0, utc(2026, 10, 2))
+    before = build(archive, source="fredmd").table.to_pylist()
+    _md(archive, "2026-rev-08-md.csv", 1.5, utc(2026, 11, 2))
+    after = build(archive, source="fredmd").table.to_pylist()
+    assert all(r in after for r in before)
+    assert after[-1]["value"] == 1.5 and after[-1]["known_at"] == utc(2026, 11, 2)
+
+
+def test_alfred_rewritten_history_ignored_and_reported(archive):
+    alfred_fetch(
+        archive,
+        [o("2008-09-01", "1", "2008-10-10", "2008-11-19"), o("2008-09-01", "2", "2008-11-20")],
+        at=utc(2026, 12, 1),
+        group="a",
+    )
+    before = build(archive).table.to_pylist()
+    alfred_fetch(
+        archive,
+        [o("2008-09-01", "1", "2008-10-10", "2008-10-31"), o("2008-09-01", "2", "2008-11-01")],
+        at=utc(2026, 12, 2),
+        group="b",
+    )
+    res = build(archive)
+    assert res.table.to_pylist() == before
+    assert "provider_history_changed" in [f.code for f in res.findings]
+
+
+def test_calendar_collision_falls_back_to_own_day_not_fetch_time(archive):
+    alfred_fetch(
+        archive,
+        [
+            o("2025-09-01", "1", "2025-11-10", "2025-11-10"),
+            o("2025-09-01", "2", "2025-11-11", "2025-12-09"),
+            o("2025-09-01", "3", "2025-12-10"),
+        ],
+    )
+    cal = {("bls.cpi", date(2025, 11, 13)): utc(2025, 11, 13, 13, 30)}
+    got = rows_for(build(archive, release_calendar=cal), "2025-09")
+    assert [r["known_at"].date() for r in got] == [
+        date(2025, 11, 13),
+        date(2025, 11, 14),  # end of 11-11 snapped day would collide: own day's end (Chicago)
+        date(2025, 12, 10),
+    ]
+    assert all(r["known_at_kind"] == "published" for r in got)
+
+
+def test_midnight_calendar_entry_does_not_abort(archive):
+    alfred_fetch(archive, [o("2025-09-01", "1", "2025-11-12")])
+    cal = {("bls.cpi", date(2025, 11, 12)): utc(2025, 11, 12, 5)}  # 00:00 New York
+    res = build(archive, release_calendar=cal)
+    assert res.table.num_rows == 1
+    assert "calendar_time_refused" in [f.code for f in res.findings]

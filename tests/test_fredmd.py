@@ -94,3 +94,9 @@ def test_fredmd_unexpected_layout_raises(text):
 def test_unlabelled_file_name_raises():
     with pytest.raises(ParseError):
         A.parse(result("current.csv", payload=(FIX / "2026-rev-08-md.csv").read_bytes()))
+
+
+def test_nan_cell_skipped():
+    text = b"sasdate,RPI\nTransform:,5\n1/1/1959,NaN\n2/1/1959,1\n"
+    rows = A.parse(result("2026-08-md.csv", payload=text)).to_pylist()
+    assert [r["period"] for r in rows] == ["1959-02"]

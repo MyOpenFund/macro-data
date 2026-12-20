@@ -30,10 +30,12 @@ A pure function of the archive, the catalogue, the release-time rules, the relea
 from __future__ import annotations
 
 import bisect
+import re
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import pyarrow as pa
 from open_data_store.contracts.rules import conform
@@ -44,6 +46,8 @@ from macro_data.catalog import Catalog
 from macro_data.contracts import MACRO_OBSERVATIONS, MACRO_SERIES
 from macro_data.sources import source_info
 from macro_data.timing import (
+    DEFAULT_TZ,
+    PROVIDER_TZ,
     KnownAt,
     ReleaseRule,
     dates_agree,
@@ -91,6 +95,7 @@ class _Version:
     curve_id: str | None = None
     tenor_months: float | None = None
     known: KnownAt | None = None  # set when the version's time is fixed by its source
+    window_start: datetime | None = None  # previous capture of the provider series (tier B)
 
 
 def _groups(archive: RawArchive, source_code: str) -> list[tuple[str, list[FetchResult]]]:
@@ -141,14 +146,18 @@ def _time_of(
                 )
             )
         if cal_day >= day:
-            return release_known_at(
-                provider, release, cal_day, rules, calendar_time=calendar[(release_id, cal_day)]
-            )
+            try:
+                return release_known_at(
+                    provider, release, cal_day, rules, calendar_time=calendar[(release_id, cal_day)]
+                )
+            except ValueError as exc:  # a date-only or inconsistent calendar entry
+                findings.append(Finding("calendar_time_refused", key, str(exc)))
+                return release_known_at(provider, release, max(day, cal_day), rules)
     return release_known_at(provider, release, day, rules)
 
 
 def _alfred_versions(
-    fid: str, pages: list[FetchResult], table: pa.Table
+    fid: str, pages: list[FetchResult], table: pa.Table, source_code: str
 ) -> dict[tuple[str, str], list[_Version]]:
     out: dict[tuple[str, str], list[_Version]] = defaultdict(list)
     fetched = pages[0].fetched_at
@@ -175,6 +184,8 @@ def _alfred_versions(
             nxt = rows[i + 1]["vintage_day"] if i + 1 < len(rows) else None
             if end is not None and (nxt is None or nxt > end + timedelta(days=1)):
                 gone = end + timedelta(days=1)
+                # a deletion is not a release: dated at the end of the day it took effect
+                eod = release_known_at(source_code, "withdrawal", gone, ())
                 out[(key, period)].append(
                     _Version(
                         period,
@@ -186,6 +197,7 @@ def _alfred_versions(
                         fid,
                         fetched,
                         vintage_day=gone,
+                        known=KnownAt(eod.at, "published", "date_end_of_day"),
                     )
                 )
     return out
@@ -194,13 +206,27 @@ def _alfred_versions(
 def _union_first_seen(
     per_fetch: list[dict[tuple[str, str], list[_Version]]], findings: list[Finding]
 ) -> dict[tuple[str, str], list[_Version]]:
-    """Merge the versions of every fetch; a version keeps the first fetch that saw it."""
+    """Merge the versions of every fetch, append-only: a version keeps the first fetch that saw
+    it, and a later fetch only adds versions after the last vintage day already seen for the
+    period (a provider rewriting past history is reported, never applied, so rows already
+    published stay reproducible)."""
     merged: dict[tuple[str, str], dict[tuple, _Version]] = defaultdict(dict)
     for versions in per_fetch:
+        horizon = {k: max(d) for k, d in merged.items() if d}
         for k, vs in versions.items():
             for v in vs:
                 have = merged[k].get(v.order)
                 if have is None:
+                    if k in horizon and v.order <= horizon[k]:
+                        findings.append(
+                            Finding(
+                                "provider_history_changed",
+                                k[0],
+                                f"{k[1]} vintage {v.order[0]} appeared after later vintages; "
+                                "ignored",
+                            )
+                        )
+                        continue
                     merged[k][v.order] = v
                 elif (have.value, have.status) != (v.value, v.status):
                     findings.append(
@@ -219,74 +245,97 @@ def _month_end(label: str) -> date:
     return (date(y + (m == 12), m % 12 + 1, 1)) - timedelta(days=1)
 
 
+def _is_revised_file(name: str) -> bool:
+    return "rev" in re.split(r"[^a-z]+", name.lower())
+
+
 def _snapshot_versions(
     groups: list[tuple[str, list[FetchResult], pa.Table]],
     source_code: str,
     findings: list[Finding],
 ) -> dict[tuple[str, str], list[_Version]]:
-    """Full-vintage sources (FRED-MD/QD files, tier-B captures): diff successive snapshots."""
+    """Full-vintage sources (FRED-MD/QD files, tier-B captures): diff successive snapshots.
+
+    Snapshots are ordered by the time they became known: a regular FRED-MD file at the end of
+    its vintage month; a revised file (``rev`` in its name), or a second file for a month already
+    seen, at its fetch time; a capture at its fetch time. Vintage files of a panel must all be
+    archived before its first publish: an older month archived later reorders history (``verify``
+    reports it).
+    """
     out: dict[tuple[str, str], list[_Version]] = defaultdict(list)
-    seen_labels: dict[tuple[str, str], str] = {}  # (key, label) -> fetch_id of first file
-    # snapshot = (order, fetch_id, fetched_at, label, {key: {period: row}})
+    seen_labels: set[str] = set()
     snaps = []
-    for fid, pages, table in groups:
+    for fid, pages, table in groups:  # groups come in fetch order
+        fetched = pages[0].fetched_at
         by_label: dict[str | None, dict[str, dict[str, dict]]] = defaultdict(
             lambda: defaultdict(dict)
         )
         for r in table.to_pylist():
-            by_label[r["vintage_label"]][r["provider_key"]][r["period"]] = r
-        for label, keys in by_label.items():
-            order = (label or "", pages[0].fetched_at, fid)
-            snaps.append((order, fid, pages[0].fetched_at, label, keys))
+            slot = by_label[r["vintage_label"]][r["provider_key"]]
+            have = slot.get(r["period"])
+            if have is not None and have["value"] != r["value"]:
+                findings.append(
+                    Finding("duplicate_vintage_member", r["provider_key"], f"{fid} {r['period']}")
+                )
+            slot[r["period"]] = r
+        revised = _is_revised_file(pages[0].request_key)
+        for label, keys in sorted(by_label.items(), key=lambda kv: kv[0] or ""):
+            if label is None:
+                known = None
+                at = fetched
+            elif not revised and label not in seen_labels:
+                at = end_of_day(_month_end(label), FREDMD_TZ)
+                known = KnownAt(at, "published", "vintage_month_end")
+            else:
+                at = fetched
+                known = KnownAt(fetched, "collected", "fetch_time")
+                findings.append(Finding("revised_vintage_file", label, fid))
+            if label is not None and not revised:
+                seen_labels.add(label)
+            snaps.append(((at, fetched, fid, label or ""), fid, fetched, label, keys, known))
     snaps.sort(key=lambda s: s[0])
     previous: dict[str, dict[str, dict]] = {}
-    for order, fid, fetched, label, keys in snaps:
+    last_capture: dict[str, datetime] = {}
+    for order, fid, fetched, label, keys, known in snaps:
         for key, periods in keys.items():
-            known = None
-            if label is not None:
-                first = seen_labels.setdefault((key, label), fid)
-                if first == fid:
-                    at = end_of_day(_month_end(label), FREDMD_TZ)
-                    known = KnownAt(at, "published", "vintage_month_end")
-                else:
-                    known = KnownAt(fetched, "collected", "fetch_time")
-                    findings.append(Finding("revised_vintage_file", key, f"{label} file {fid}"))
+            window = last_capture.get(key)
+            common = dict(
+                fetch_id=fid,
+                fetched_at=fetched,
+                order=order,
+                vintage_label=label,
+                known=known,
+                window_start=window,
+            )
             for period, r in periods.items():
                 out[(key, period)].append(
                     _Version(
-                        period,
-                        r["period_start"],
-                        r["frequency"],
-                        r["value"],
-                        r["status"],
-                        order,
-                        fid,
-                        fetched,
-                        vintage_label=label,
+                        period=period,
+                        period_start=r["period_start"],
+                        frequency=r["frequency"],
+                        value=r["value"],
+                        status=r["status"],
                         curve_id=r["curve_id"],
                         tenor_months=r["tenor_months"],
-                        known=known,
+                        **common,
                     )
                 )
             for period, r in previous.get(key, {}).items():
                 if period not in periods:
                     out[(key, period)].append(
                         _Version(
-                            period,
-                            r["period_start"],
-                            r["frequency"],
-                            None,
-                            "withdrawn",
-                            order,
-                            fid,
-                            fetched,
-                            vintage_label=label,
+                            period=period,
+                            period_start=r["period_start"],
+                            frequency=r["frequency"],
+                            value=None,
+                            status="withdrawn",
                             curve_id=r["curve_id"],
                             tenor_months=r["tenor_months"],
-                            known=known,
+                            **common,
                         )
                     )
             previous[key] = periods
+            last_capture[key] = fetched
     return out
 
 
@@ -331,7 +380,7 @@ def build_observations(
 
     if source_code in VINTAGE_DATED:
         versions = _union_first_seen(
-            [_alfred_versions(fid, pages, t) for fid, pages, t in parsed], findings
+            [_alfred_versions(fid, pages, t, source_code) for fid, pages, t in parsed], findings
         )
     else:
         versions = _snapshot_versions(parsed, source_code, findings)
@@ -348,12 +397,9 @@ def build_observations(
         since = tier_b_since.get(key)
         last_known: datetime | None = None
         last_state = None
-        prev_fetch: datetime | None = None
         for v in vs:
             state = (v.value, v.status)
-            changed = state != last_state
-            fetch_before, prev_fetch = prev_fetch, v.fetched_at
-            if not changed:
+            if state == last_state:
                 continue
             tier = entry.pit_tier
             if v.known is not None:
@@ -374,9 +420,13 @@ def build_observations(
                 tier = "C"
                 known = KnownAt(v.fetched_at, "collected", "backfill_fetch")
             else:
-                known = _capture_time(
-                    entry.release_id, calendar, calendar_days, fetch_before, v.fetched_at
-                )
+                # only a release between the previous capture of this provider series and this
+                # one can explain the change; the first capture proves nothing earlier
+                known = None
+                if v.window_start is not None:
+                    known = _capture_time(
+                        entry.release_id, calendar, calendar_days, v.window_start, v.fetched_at
+                    )
                 if known is None:
                     known = KnownAt(v.fetched_at, "collected", "fetch_time")
                     if last_state is not None:
@@ -384,16 +434,7 @@ def build_observations(
                             Finding("unscheduled_revision", key, f"{period} at {v.fetched_at}")
                         )
             if last_known is not None and known.at <= last_known:
-                day = v.vintage_day or v.fetched_at.date()
-                eod = end_of_day(day, FREDMD_TZ)
-                if eod > last_known:
-                    known = KnownAt(eod, "published", "date_end_of_day")
-                else:
-                    known = KnownAt(
-                        max(v.fetched_at, last_known + timedelta(microseconds=1)),
-                        "collected",
-                        "fetch_time",
-                    )
+                known = _later_than(v, entry.release_id, rules, source_code, last_known)
             last_state, last_known = state, known.at
             if known.at > now:
                 findings.append(Finding("held_back_future", key, f"{period} at {known.at}"))
@@ -427,6 +468,35 @@ def build_observations(
     if table.num_rows:
         table = conform(MACRO_OBSERVATIONS, table, now=now)
     return BuildResult(table, findings)
+
+
+def _later_than(
+    v: _Version,
+    release_id: str | None,
+    rules: Sequence[ReleaseRule],
+    source_code: str,
+    last_known: datetime,
+) -> KnownAt:
+    """A time for a version that would not come strictly after the previous one: its own
+    vintage day's rule time, then that day's end, then its fetch time."""
+    if v.vintage_day is not None:
+        provider, release = (release_id or "none.none").split(".", 1)
+        candidates = [
+            release_known_at(provider, release, v.vintage_day, rules),
+            release_known_at(source_code, "vintage", v.vintage_day, ()),
+        ]
+        # else the end of the day of the previous version, or of the following days
+        zone = PROVIDER_TZ.get(source_code, DEFAULT_TZ)
+        base = last_known.astimezone(ZoneInfo(zone)).date()
+        candidates += [
+            release_known_at(source_code, "vintage", base + timedelta(days=i), ()) for i in range(8)
+        ]
+        for k in candidates:
+            if k.at > last_known:
+                return k
+    return KnownAt(
+        max(v.fetched_at, last_known + timedelta(microseconds=1)), "collected", "fetch_time"
+    )
 
 
 def _capture_time(
