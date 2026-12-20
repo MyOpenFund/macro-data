@@ -533,6 +533,28 @@ def _daily_check() -> StepResult:
     return res
 
 
+def cmd_acceptance(args, run_id: str) -> list[StepResult]:
+    """Spec §11 acceptance checks on the configured store; exit 1 when one fails."""
+    from open_data_store.config import StoreConfig
+    from open_data_store.reader import Store
+
+    from macro_data.acceptance import run as run_checks
+
+    try:
+        cfg = StoreConfig.from_env()
+    except RuntimeError as exc:
+        raise UsageError(str(exc)) from exc
+    with Store.open(cfg) as store:
+        checks = run_checks(store)
+    res = StepResult("acceptance")
+    for c in checks:
+        res.findings.append(Finding("passed" if c.passed else "failed", c.name, c.detail))
+        if not c.passed:
+            res.worsen("error")
+    res.counts = {"passed": sum(c.passed for c in checks), "checks": len(checks)}
+    return [res]
+
+
 def cmd_report(args, run_id: str) -> list[StepResult]:
     return [_build(args)]
 
@@ -564,6 +586,9 @@ def parser() -> argparse.ArgumentParser:
         if name == "fetch":
             sp.add_argument("--kind", choices=("observations", "meta", "release_dates"))
         sp.set_defaults(func=func, name=name)
+
+    acc = sub.add_parser("acceptance", help="spec acceptance checks on the store")
+    acc.set_defaults(func=cmd_acceptance, name="acceptance")
 
     dly = sub.add_parser("daily", help="the daily job (fetch, build, publish, surprises)")
     dly.add_argument("--write", action="store_true")
