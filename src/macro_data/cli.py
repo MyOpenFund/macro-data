@@ -24,6 +24,8 @@ from macro_data.adapters.calendars import CalendarAdapter
 from macro_data.adapters.eurostat_releases import EurostatReleasesAdapter
 from macro_data.adapters.fred import FredAdapter
 from macro_data.adapters.fredmd import FredMdAdapter
+from macro_data.adapters.gdpnow import GdpNowArchiveAdapter
+from macro_data.adapters.nowcast_cleveland import ClevelandNowcastAdapter
 from macro_data.adapters.philly import PhillyAdapter
 from macro_data.adapters.sdmx import EcbRtdAdapter, SdmxAdapter
 from macro_data.adapters.treasury import TreasuryAdapter
@@ -63,6 +65,8 @@ SOURCES_WITH_ADAPTER = (
     "bea_calendar",
     "eurostat_calendar",
     "eurostat_releases",
+    "cleveland_nowcast",
+    "atlanta_gdpnow",
 )
 CALENDARS = {"bls_calendar": "bls", "bea_calendar": "bea", "eurostat_calendar": "eurostat"}
 
@@ -87,6 +91,10 @@ def make_adapter(source_code: str, catalog: Catalog, archive: RawArchive | None 
         return CalendarAdapter(CALENDARS[source_code])
     if source_code == "eurostat_releases":
         return EurostatReleasesAdapter()
+    if source_code == "cleveland_nowcast":
+        return ClevelandNowcastAdapter()
+    if source_code == "atlanta_gdpnow":
+        return GdpNowArchiveAdapter()
     if source_code == "alfred":
         freq = {
             k: catalog.provider_series("alfred", k).frequency for k in catalog.keys_for("alfred")
@@ -285,6 +293,10 @@ DEFAULT_FETCH = {
         FetchRequest("spf", tuple(a.keys or ("medianlevel",))),
     ],
     # one key: the adapter fetches its calendar file(s); a request without keys fetches nothing
+    "cleveland_nowcast": lambda a, c: [
+        FetchRequest(k, (k,)) for k in (a.keys or ("month", "quarter", "year"))
+    ],
+    "atlanta_gdpnow": lambda a, c: [FetchRequest("workbook", ("workbook",))],
     "bls_calendar": lambda a, c: [FetchRequest("calendar", ("all",))],
     "bea_calendar": lambda a, c: [FetchRequest("calendar", ("all",))],
     "eurostat_calendar": lambda a, c: [FetchRequest("calendar", ("all",))],

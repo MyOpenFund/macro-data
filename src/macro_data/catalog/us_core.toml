@@ -227,6 +227,13 @@ frequency = "Q"
 pit_tier = "A"
 headline_transform = "level"
 surprise_methods = []
+# Before ALFRED's first GDPNOW vintage (2016-05-17): the Atlanta Fed archive (real time since
+# 2014 Q2; its deep archive is backcasts and is never read) (spec §17 S8).
+[[series.segment]]
+source_code = "atlanta_gdpnow"
+provider_key = "gdpnow:gdp"
+vintage_to = 2016-05-16
 [[series.segment]]
 source_code = "alfred"
 provider_key = "GDPNOW"
+vintage_from = 2016-05-17

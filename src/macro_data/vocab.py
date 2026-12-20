@@ -44,4 +44,5 @@ SOURCE_CODES = (
     "bea_calendar",
     "eurostat_calendar",
     "macro_data",
+    "atlanta_gdpnow",
 )

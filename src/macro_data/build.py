@@ -70,13 +70,28 @@ VINTAGE_KINDS = {
     "philly_rtdsm": ("rtdsm",),
     "philly_spf": ("spf",),
     "eurostat_releases": ("release_page", "release_pdf"),
+    "cleveland_nowcast": ("month", "quarter", "year"),
+    "atlanta_gdpnow": ("workbook",),
 }
+# Forecasts (nowcasts, surveys): no initial_backfill (their first vintage is not history).
+FORECAST_SOURCES = frozenset({"philly_spf", "cleveland_nowcast", "atlanta_gdpnow"})
+DAILY_NOWCASTS = frozenset({"cleveland_nowcast", "atlanta_gdpnow"})
 NEW_YORK = "America/New_York"
 # ECB Real-Time Database vintages carry Economic Bulletin dates: known at the end of that day.
 RTD_TZ = "Europe/Berlin"
 DEFAULT_KINDS = ("observations",)
 # Sources whose versions carry their own vintage day; one fetch per provider series.
-VINTAGE_DATED = frozenset({"alfred", "ecb_rtd", "philly_rtdsm", "philly_spf", "eurostat_releases"})
+VINTAGE_DATED = frozenset(
+    {
+        "alfred",
+        "ecb_rtd",
+        "philly_rtdsm",
+        "philly_spf",
+        "eurostat_releases",
+        "cleveland_nowcast",
+        "atlanta_gdpnow",
+    }
+)
 # Sources whose fetches are independent dated documents (one release each), not full histories:
 # no append-only horizon (a release archived late is still its own first print) and no dedup of
 # an unchanged value (each release is its own row), so a late document only adds rows.
@@ -511,6 +526,13 @@ def build_observations(
             elif v.vintage_day is not None and source_code == "philly_rtdsm":
                 eod = end_of_day(v.vintage_day, NEW_YORK)
                 known = KnownAt(eod, "published", "vintage_month_end")
+            elif v.vintage_day is not None and source_code in (
+                "cleveland_nowcast",
+                "atlanta_gdpnow",
+            ):
+                # a daily nowcast is known at the end of its day, New York (spec §7)
+                eod = end_of_day(v.vintage_day, NEW_YORK)
+                known = KnownAt(eod, "published", "date_end_of_day")
             elif v.vintage_day is not None and source_code == "philly_spf":
                 # official News Release Date, no time stated: end of that day (spec §17 B2)
                 eod = end_of_day(v.vintage_day, NEW_YORK)
@@ -569,7 +591,7 @@ def build_observations(
             if last_known is not None and known.at <= last_known:
                 known = _later_than(v, entry.release_id, rules, source_code, last_known)
             backfill_flag = bool(
-                source_code != "philly_spf"  # survey rounds are forecasts, not history
+                source_code not in FORECAST_SOURCES  # forecasts, not history
                 and v.vintage_day is not None
                 and v.vintage_day == first_vintage.get(key)
                 and v.period_start < first_vintage_top[key]

@@ -42,7 +42,9 @@ def test_load_us_core():
     core = [
         e
         for e in cat.entries.values()
-        if e.curve_id is None and e.area == "us" and e.concept != "survey_forecast"
+        if e.curve_id is None
+        and e.area == "us"
+        and not e.series_id.startswith(("us_spf_", "us_nowcast_", "us_cleveland_actual_"))
     ]
     assert len(core) == 14
     assert all(re.fullmatch(SERIES_ID_RE, s) for s in cat.entries)
