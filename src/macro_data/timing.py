@@ -46,6 +46,9 @@ PROVIDER_TZ = {
     "cleveland": "America/New_York",
     "alfred": "America/Chicago",  # FRED/ALFRED vintage dates are St. Louis dates
     "treasury": "America/New_York",
+    "fredmd": "America/New_York",
+    "philly_rtdsm": "America/New_York",
+    "philly_spf": "America/New_York",
     "eurostat": "Europe/Luxembourg",
     "ecb": "Europe/Berlin",
     "bundesbank": "Europe/Berlin",

@@ -20,10 +20,13 @@ timezone-aware; a naive datetime raises `ValueError`.
 | `surprises` | `(store, *, series_id=None, release_id=None, method, as_of)` | reserved: arrives with the surprise models |
 | `SegmentDivergence` | warning class | two providers of one series disagree on common periods |
 | `TierCWarning` | warning class | the result holds tier-C (latest-only) values |
+| `RuleVersionFallback` | warning class | the catalogue's rule version has no published rows yet; an older one was read |
 
 Rules: tier-C rows are refused unless `allow_tier_c=True` (then labelled and warned; never for
-confirmatory backtests); only the latest `rule_version` per provider series is read; providers
-are never merged.
+confirmatory backtests); only the highest `rule_version` listed in the catalogue per provider
+series is read, and the segments of the latest catalogue sync; the catalogue is read as currently
+known (`catalog_as_of`); vintage dates are `known_at` in the provider's zone; providers are never
+merged.
 
 ## `macro_data.contracts`
 

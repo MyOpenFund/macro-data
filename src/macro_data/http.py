@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import time as _time
 from collections.abc import Callable, Mapping
 from email.utils import parsedate_to_datetime
@@ -18,6 +19,11 @@ BACKOFF_BASE_S = 2.0
 BACKOFF_MAX_S = 120.0
 TIMEOUT_S = 60.0
 RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
+
+# httpx and httpcore log every request URL at INFO/DEBUG; a key passed as a query parameter
+# (FRED) would reach any log a host application configures. Keep them at WARNING.
+for _name in ("httpx", "httpcore"):
+    logging.getLogger(_name).setLevel(logging.WARNING)
 
 
 class HttpError(RuntimeError):

@@ -17,6 +17,7 @@ from macro_data.pipeline import backfill, build, fetch, publish, verify
 from macro_data.timing import load_rules
 
 KEYS = ("AAA", "BBB", "CCC", "DDD")
+T0 = datetime(2026, 12, 1, tzinfo=UTC)
 CAT = load_catalog(
     [],
     generated=[
@@ -167,3 +168,74 @@ def test_end_to_end_local_store(archive, tmp_path):
 def test_report_json_serialisable(archive):
     fetch(adapter(), [FetchRequest("observations", KEYS)], archive)
     json.dumps(built(archive).to_dict())
+
+
+def test_verify_ignores_older_rule_versions(archive, tmp_path):
+    fetch(adapter(), [FetchRequest("observations", KEYS)], archive)
+    old = built(archive).tables["macro_observations"]
+    new = build(
+        archive, CAT, load_rules(), {"alfred": adapter()}, source_code="alfred", rule_version=2
+    ).tables["macro_observations"]
+    cfg = StoreConfig(data_root=tmp_path / "store", catalog=str(tmp_path / "meta.ducklake"))
+    from open_data_store.contracts.standard.sources import SOURCES
+
+    for c in [*contracts(), SOURCES]:
+        approve_contract(cfg, c, "test")
+    publish({MACRO_OBSERVATIONS: old}, landing=cfg.landing, run_id="a", write=True)
+    publish({MACRO_OBSERVATIONS: new}, landing=cfg.landing, run_id="b", write=True)
+    assert publish_pending(cfg, run_id="p").exit_code == 0
+    with Store.open(cfg) as store:
+        assert verify(new, store, source_code="alfred").status == "ok"
+
+
+def test_fetch_log_independent_of_parser(archive):
+    from macro_data.archive import FetchResult
+    from macro_data.pipeline import build_fetch_log
+
+    archive.put(
+        FetchResult(
+            "alfred", "NEWID", "observations", b"{}", "j", datetime(2026, 12, 1, tzinfo=UTC), "ok"
+        )
+    )
+    a = build_fetch_log(archive, adapter(), source_code="alfred").to_pylist()
+    b = build_fetch_log(archive, FredAdapter("k", frequency={"NEWID": "M"}), source_code="alfred")
+    assert a == b.to_pylist() and a[0]["status"] == "ok" and a[0]["payload_bytes"] == 2
+
+
+def test_bad_payload_superseded_by_later_good_fetch(archive):
+    from macro_data.archive import FetchResult
+
+    archive.put(
+        FetchResult(
+            "alfred", "AAA", "observations", b"<html>", "t", datetime(2026, 12, 1, tzinfo=UTC), "ok"
+        )
+    )
+    with pytest.raises(Exception, match="not JSON"):
+        build_observations_only(archive)
+    fetch(adapter(), [FetchRequest("observations", ("AAA",))], archive)
+    res = built(archive)
+    assert res.status == "degraded"
+    assert "superseded_bad_payload" in [f.code for f in res.findings]
+    assert res.counts["observations"] == 2
+
+
+def build_observations_only(archive):
+    from macro_data.build import build_observations
+
+    return build_observations(
+        archive, CAT, load_rules(), {"alfred": adapter()}, source_code="alfred", rule_version=1
+    )
+
+
+def test_fredmd_dropped_mnemonic_keeps_entry(archive):
+    from macro_data.archive import FetchResult
+    from macro_data.pipeline import full_catalog
+
+    old = b"sasdate,RPI,INDPRO\nTransform:,5,5\n1/1/1959,1,2\n"
+    new = b"sasdate,INDPRO\nTransform:,5\n1/1/1959,2\n"
+    t = datetime(2026, 12, 1, tzinfo=UTC)
+    archive.put(FetchResult("fredmd", "2026-08-md.csv", "vintage", old, "t", t, "ok"))
+    archive.put(FetchResult("fredmd", "2026-09-md.csv", "vintage", new, "t", t, "ok"))
+    archive.put(FetchResult("fredmd", "2026-10-md.csv", "vintage", b"<html>", "t", t, "ok"))
+    cat = full_catalog(archive)
+    assert {"us_fredmd_rpi", "us_fredmd_indpro"} <= set(cat.entries)

@@ -178,6 +178,24 @@ def transform_codes(result: FetchResult) -> dict[str, int]:
     return _split(_rows(payload, name), name)[1]
 
 
+def generated_entries_all(result: FetchResult) -> list[tuple[str, CatalogEntry]]:
+    """(vintage label, entry) for every column of every CSV in the payload (zip members too)."""
+    out = []
+    for name, payload in _members(result):
+        label = vintage_label(name) or ""
+        single = FetchResult(
+            result.source_code,
+            name if _panel(name) else result.request_key,
+            result.kind,
+            payload,
+            result.content_type,
+            result.fetched_at,
+            result.status,
+        )
+        out.extend((label, e) for e in generated_entries(single))
+    return out
+
+
 def generated_entries(result: FetchResult) -> list[CatalogEntry]:
     """One tier-A catalogue entry per column of a vintage CSV (whole-panel coverage)."""
     name, payload = next(_members(result))

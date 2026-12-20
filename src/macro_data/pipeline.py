@@ -27,7 +27,7 @@ from open_data_store.writer.batch import write_batch
 
 from macro_data import RULE_VERSION
 from macro_data.adapters.base import Adapter, FetchRequest, MissingKeyError, ParseError
-from macro_data.adapters.fredmd import generated_entries, vintage_label
+from macro_data.adapters.fredmd import generated_entries_all
 from macro_data.archive import RawArchive
 from macro_data.build import BuildResult, Finding, _complete, _groups, build_observations
 from macro_data.catalog import Catalog, load_catalog
@@ -63,6 +63,9 @@ DEGRADING = frozenset(
         "incomplete_fetch",
         "provider_history_changed",
         "revised_vintage_file",
+        "superseded_bad_payload",
+        "calendar_time_refused",
+        "duplicate_vintage_member",
     }
 )
 
@@ -155,20 +158,23 @@ def backfill(
 
 
 def full_catalog(archive: RawArchive | None = None, paths: Sequence[Path] | None = None) -> Catalog:
-    """Packaged catalogue plus the FRED-MD/QD panels of the latest archived vintage files."""
+    """Packaged catalogue plus every FRED-MD/QD column seen in any archived vintage file (a
+    mnemonic dropped from a later vintage keeps its history); the newest file's entry wins. An
+    unreadable file is skipped here (the build reports it)."""
     generated = []
     if archive is not None:
-        latest: dict[str, tuple] = {}
+        # oldest first, so a later vintage's entry (title, transform code) replaces an older one
+        by_id: dict[str, tuple] = {}
         for _ref, r in archive.iter("fredmd", kind="vintage"):
-            name = r.request_key.lower()
-            label = vintage_label(name)
-            if label is None or not name.endswith(".csv"):
+            try:
+                entries = generated_entries_all(r)
+            except ParseError:
                 continue
-            panel = "qd" if "qd" in name else "md"
-            if panel not in latest or (label, r.fetched_at) > latest[panel][0]:
-                latest[panel] = ((label, r.fetched_at), r)
-        for _, r in sorted(latest.values(), key=lambda x: x[0]):
-            generated.extend(generated_entries(r))
+            for label, e in entries:
+                have = by_id.get(e.series_id)
+                if have is None or (label, r.fetched_at) >= have[0]:
+                    by_id[e.series_id] = ((label, r.fetched_at), e)
+        generated = [e for _, e in sorted(by_id.values(), key=lambda x: x[1].series_id)]
     return load_catalog(paths, generated=generated)
 
 
@@ -180,14 +186,13 @@ def build_fetch_log(
     rule_version: int = RULE_VERSION,
     now: datetime | None = None,
 ) -> pa.Table:
-    """Rows of ``macro_fetch_log``, one per archived answer (rebuilt from the archive)."""
+    """Rows of ``macro_fetch_log``, one per archived answer (rebuilt from the archive).
+
+    Every column comes from the archive alone (never from a parser or the catalogue), so a
+    rerun after a parser fix or a catalogue change republishes identical rows."""
     rows = []
     for ref, r in archive.iter(source_code):
-        try:
-            n = adapter.parse(r).num_rows if r.kind != "index" else 0
-            status = r.status
-        except ParseError:
-            n, status = 0, "error"
+        status = r.status
         rows.append(
             {
                 "valid_date": r.fetched_at.date(),
@@ -201,7 +206,7 @@ def build_fetch_log(
                 "provider_key": r.request_key,
                 "request": json.dumps(dict(r.request), sort_keys=True),
                 "status": status if status in ("ok", "empty", "partial") else "error",
-                "row_count": n,
+                "payload_bytes": len(r.payload),
                 "archive_ref": ref,
                 "payload_sha256": hashlib.sha256(r.payload).hexdigest(),
             }
@@ -346,10 +351,11 @@ def _rowset(t: pa.Table) -> set[tuple]:
 def verify(rebuilt: pa.Table, store, *, source_code: str) -> StepResult:
     """Compare a rebuild from the archive with every vintage published in the store."""
     res = StepResult("verify")
+    rules = sorted(set(rebuilt["rule_version"].to_pylist())) or [RULE_VERSION]
     stored = store.read_asof(
         MACRO_OBSERVATIONS.table_name,
         datetime.now(UTC),
-        filters={"source_code": source_code},
+        filters={"source_code": source_code, "rule_version": rules},
         vintages=True,
     )
     a, b = _rowset(rebuilt), _rowset(stored)

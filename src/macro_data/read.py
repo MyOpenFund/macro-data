@@ -27,12 +27,15 @@ import warnings
 from collections import defaultdict
 from datetime import UTC, date, datetime
 from statistics import median
+from zoneinfo import ZoneInfo
 
 import pyarrow as pa
 
 from macro_data.contracts import MACRO_OBSERVATIONS, MACRO_RELEASES, MACRO_SERIES
+from macro_data.timing import DEFAULT_TZ, PROVIDER_TZ
 
 __all__ = [
+    "RuleVersionFallback",
     "SegmentDivergence",
     "TierCWarning",
     "catalog",
@@ -73,6 +76,10 @@ class SegmentDivergence(UserWarning):
     """Two providers of one series disagree on common periods (units, scale, rounding)."""
 
 
+class RuleVersionFallback(UserWarning):
+    """The catalogue's rule version has no published rows yet: an older one is read."""
+
+
 class TierCWarning(UserWarning):
     """The result holds tier-C values: latest-only history, not point-in-time."""
 
@@ -93,14 +100,49 @@ def _segments(store, series_id: str, catalog_as_of: datetime | None) -> list[dic
     ).to_pylist()
     if not rows:
         raise KeyError(f"unknown series_id {series_id!r} (not in macro_series)")
-    rows.sort(key=lambda r: r["segment_from"] or date.min)
-    return rows
+    # Each catalogue sync is a new valid_date: the latest sync lists the current segments; the
+    # highest rule_version ever listed for a provider series is the one to read (rules only move
+    # forward), whatever day it was synced.
+    latest_sync = max(r["valid_date"] for r in rows)
+    top_rule: dict[tuple[str, str], int] = {}
+    for r in rows:
+        k = (r["source_code"], r["provider_key"])
+        top_rule[k] = max(top_rule.get(k, 0), r["rule_version"])
+    current = [dict(r) for r in rows if r["valid_date"] == latest_sync]
+    for r in current:
+        r["rule_version"] = top_rule[(r["source_code"], r["provider_key"])]
+    current.sort(key=lambda r: r["segment_from"] or date.min)
+    return current
 
 
 def _covers(seg: dict, day: date) -> bool:
     return (seg["segment_from"] is None or seg["segment_from"] <= day) and (
         seg["segment_to"] is None or day <= seg["segment_to"]
     )
+
+
+def _rule_version(store, seg: dict) -> int:
+    """The catalogue's rule version when its rows are published, else the highest published one
+    (a rule bump between ``catalog sync`` and ``publish``), with a warning. Read as currently
+    known: a rule version is metadata, not a value."""
+    filters = {"source_code": seg["source_code"], "provider_key": seg["provider_key"]}
+    present = store.read_asof(
+        MACRO_OBSERVATIONS.table_name,
+        datetime.now(UTC),
+        filters=filters,
+        columns=["rule_version"],
+    )["rule_version"].to_pylist()
+    have = sorted(set(present))
+    if not have or seg["rule_version"] in have:
+        return seg["rule_version"]
+    usable = [v for v in have if v <= seg["rule_version"]] or have
+    warnings.warn(
+        f"{seg['source_code']}:{seg['provider_key']}: rule_version {seg['rule_version']} not "
+        f"published yet; reading {usable[-1]}",
+        RuleVersionFallback,
+        stacklevel=4,
+    )
+    return usable[-1]
 
 
 def _versions(store, seg: dict, as_of: datetime) -> list[dict]:
@@ -111,10 +153,17 @@ def _versions(store, seg: dict, as_of: datetime) -> list[dict]:
         filters={
             "source_code": seg["source_code"],
             "provider_key": seg["provider_key"],
-            "rule_version": seg["rule_version"],
+            "rule_version": _rule_version(store, seg),
         },
         vintages=True,
     ).to_pylist()
+
+
+def _day(r: dict) -> date:
+    """A version's vintage date: its known_at in the provider's zone (an end-of-day time in
+    Chicago or New York falls on the next UTC day)."""
+    zone = PROVIDER_TZ.get(r["source_code"], DEFAULT_TZ)
+    return r["known_at"].astimezone(ZoneInfo(zone)).date()
 
 
 def _latest(rows: list[dict]) -> dict[date, dict]:
@@ -175,7 +224,8 @@ def series_asof(
     """The series as it was known at ``as_of``: one row per period, latest version then."""
     as_of = _aware(as_of, "as_of")
     segs = _segments(store, series_id, catalog_as_of)
-    covering = [s for s in segs if _covers(s, as_of.date())]
+    zone = PROVIDER_TZ.get(segs[0]["source_code"], DEFAULT_TZ)
+    covering = [s for s in segs if _covers(s, as_of.astimezone(ZoneInfo(zone)).date())]
     if not covering:
         return _table([])
     seg = covering[0]
@@ -201,8 +251,8 @@ def series_asof(
         extra = [r for d, r in first_c.items() if d not in latest and r["status"] != "withdrawn"]
         if extra:
             warnings.warn(
-                f"{series_id}: {len(extra)} tier-C values (latest-only history, first captured "
-                "after as_of) returned because allow_tier_c=True; not point-in-time",
+                f"{series_id}: {len(extra)} tier-C values (latest-only history, earliest capture) "
+                "returned because allow_tier_c=True; not point-in-time",
                 TierCWarning,
                 stacklevel=2,
             )
@@ -215,7 +265,7 @@ def _by_segment(store, series_id: str, as_of: datetime, catalog_as_of) -> list[d
     out = []
     for seg in _segments(store, series_id, catalog_as_of):
         for r in _versions(store, seg, as_of):
-            if r["pit_tier"] != "C" and _covers(seg, r["known_at"].date()):
+            if r["pit_tier"] != "C" and _covers(seg, _day(r)):
                 out.append(r)
     return out
 
@@ -250,7 +300,7 @@ def vintage_matrix(
     rows = _by_segment(store, series_id, as_of, catalog_as_of)
     stamps: dict[date, datetime] = {}
     for r in rows:
-        d = r["known_at"].date()
+        d = _day(r)
         if start <= d <= end:
             stamps[d] = max(stamps.get(d, r["known_at"]), r["known_at"])
     per_period: dict[date, list[dict]] = defaultdict(list)

@@ -40,7 +40,7 @@ from zoneinfo import ZoneInfo
 import pyarrow as pa
 from open_data_store.contracts.rules import conform
 
-from macro_data.adapters.base import Adapter
+from macro_data.adapters.base import Adapter, ParseError
 from macro_data.archive import FetchResult, RawArchive
 from macro_data.catalog import Catalog
 from macro_data.contracts import MACRO_OBSERVATIONS, MACRO_SERIES
@@ -365,7 +365,13 @@ def build_observations(
 
     parsed: list[tuple[str, list[FetchResult], pa.Table]] = []
     unknown: set[str] = set()
-    for fid, pages in _groups(archive, source_code):
+    groups = _groups(archive, source_code)
+    # A broken or incomplete answer is superseded by a later good, complete fetch of the same
+    # request (the archive is immutable); the newest answer of a request failing to parse fails
+    # the build: a format change never yields a partial table.
+    good_after: dict[str, datetime] = {}
+    attempts = []
+    for fid, pages in groups:
         key = pages[0].request_key
         if source_code in VINTAGE_DATED and key not in catalog.keys_for(source_code):
             if key not in unknown:
@@ -373,10 +379,28 @@ def build_observations(
                 findings.append(Finding("unknown_series", key, f"{source_code}:{key}"))
             continue
         if not _complete(pages):
-            findings.append(Finding("incomplete_fetch", pages[0].request_key, fid))
+            attempts.append((fid, pages, None, "incomplete_fetch"))
             continue
-        tables = [adapter.parse(p) for p in pages]  # ParseError propagates: the run fails
-        parsed.append((fid, pages, pa.concat_tables(tables)))
+        try:
+            table = pa.concat_tables([adapter.parse(p) for p in pages])
+        except ParseError as exc:
+            attempts.append((fid, pages, None, exc))
+            continue
+        attempts.append((fid, pages, table, None))
+        good_after[key] = max(good_after.get(key, pages[0].fetched_at), pages[0].fetched_at)
+    for fid, pages, table, problem in attempts:
+        key = pages[0].request_key
+        if problem is None:
+            parsed.append((fid, pages, table))
+            continue
+        superseded = key in good_after and good_after[key] > pages[0].fetched_at
+        if problem == "incomplete_fetch":
+            if not superseded:
+                findings.append(Finding("incomplete_fetch", key, fid))
+        elif superseded:
+            findings.append(Finding("superseded_bad_payload", key, f"{fid}: {problem}"))
+        else:
+            raise problem
 
     if source_code in VINTAGE_DATED:
         versions = _union_first_seen(

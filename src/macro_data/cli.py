@@ -18,7 +18,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from macro_data import RULE_VERSION, __version__
-from macro_data.adapters.base import Adapter, FetchRequest, allowed_adapters
+from macro_data.adapters.base import Adapter, FetchRequest, ParseError, allowed_adapters
 from macro_data.adapters.fred import FredAdapter
 from macro_data.adapters.fredmd import FredMdAdapter
 from macro_data.archive import ArchiveError, RawArchive
@@ -146,15 +146,30 @@ def cmd_fetch(args, run_id: str) -> list[StepResult]:
         if index.status == "error" or not args.write:
             return [index]
         _ref, latest = list(archive.history("fredmd", "index", "index"))[-1]
-        have = set(archive.request_keys("fredmd", "vintage"))
-        urls = [u for u in adapter.list_files(latest) if u.rsplit("/", 1)[-1] not in have]
+        urls = [u for u in adapter.list_files(latest) if _needs_fetch(archive, adapter, u)]
         return [index, fetch(adapter, [FetchRequest("vintage", tuple(urls))], archive)]
     kind = args.kind or "observations"
+    if kind == "release_dates" and not args.keys:
+        raise UsageError("--kind release_dates needs --keys <FRED release ids>")
     req = FetchRequest(kind, tuple(_keys(args, catalog)))
     if not args.write:
         res = StepResult("fetch", counts={"would_fetch": len(req.keys)})
         return [res]
     return [fetch(adapter, [req], archive, write=True)]
+
+
+def _needs_fetch(archive: RawArchive, adapter, url: str) -> bool:
+    """A vintage file is fetched when never archived, or when its newest archived copy does not
+    parse (a truncated download or an error page is superseded, never patched)."""
+    name = url.rsplit("/", 1)[-1]
+    history = list(archive.history("fredmd", name, "vintage"))
+    if not history:
+        return True
+    try:
+        adapter.parse(history[-1][1])
+    except ParseError:
+        return True
+    return False
 
 
 def cmd_backfill(args, run_id: str) -> list[StepResult]:
@@ -220,7 +235,11 @@ def cmd_verify(args, run_id: str) -> list[StepResult]:
     res = _build(args)
     if res.status == "error":
         return [res]
-    with Store.open(StoreConfig.from_env()) as store:
+    try:
+        cfg = StoreConfig.from_env()
+    except RuntimeError as exc:
+        raise UsageError(str(exc)) from exc
+    with Store.open(cfg) as store:
         return [res, verify(res.tables[MACRO_OBSERVATIONS.name], store, source_code=args.source)]
 
 
@@ -270,6 +289,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     except UsageError as exc:
         print(f"macro-data: {exc}", file=sys.stderr)
         return 2
+    except (ArchiveError, ParseError) as exc:
+        print(f"macro-data: error: {exc}", file=sys.stderr)
+        return 1
     return _report(args.name, results, run_id)
 
 

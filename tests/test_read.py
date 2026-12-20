@@ -209,3 +209,57 @@ def test_catalog_and_releases(tmp_path):
         assert read.releases(store, date(2008, 1, 1), date(2009, 1, 1)).num_rows == 0
         with pytest.raises(NotImplementedError):
             read.surprises(store, method="naive", as_of=utc(2009, 1, 1))
+
+
+def _store_with_syncs(tmp_path, name, rows, syncs):
+    """syncs: [(valid_from, known_at, rule_version)] catalogue syncs, one batch each."""
+    cfg = StoreConfig(data_root=tmp_path / name, catalog=str(tmp_path / f"{name}.ducklake"))
+    for c in [*contracts(), SOURCES]:
+        approve_contract(cfg, c, "test")
+    for i, (valid, known, rule) in enumerate(syncs):
+        t = build_catalog_rows(ONE, valid_from=valid, known_at=known, rule_version=rule)
+        assert (
+            publish({MACRO_SERIES: t}, landing=cfg.landing, run_id=f"s{i}", write=True).status
+            == "ok"
+        )
+    if rows:
+        t = pa.Table.from_pylist(rows, schema=MACRO_OBSERVATIONS.schema)
+        assert (
+            publish({MACRO_OBSERVATIONS: t}, landing=cfg.landing, run_id="o", write=True).status
+            == "ok"
+        )
+    rep = publish_pending(cfg, run_id=name)
+    assert rep.exit_code == 0, rep.to_json()
+    return Store.open(cfg)
+
+
+def test_rule_bump_across_two_syncs_reads_new_rule_only(tmp_path):
+    rows = [
+        obs("GDPC1", Q3, 100.0, utc(2026, 1, 10), rule=1),
+        obs("GDPC1", Q3, 100.0, utc(2026, 1, 20, 12), rule=2),
+    ]
+    syncs = [(date(2026, 2, 1), utc(2026, 2, 1), 1), (date(2026, 2, 2), utc(2026, 2, 2), 2)]
+    with _store_with_syncs(tmp_path, "s", rows, syncs) as store:
+        assert values(read.series_asof(store, "us_gdp_real", utc(2026, 1, 15))) == []
+        assert values(read.first_release(store, "us_gdp_real"))[0] == ("2008Q3", 100.0)
+        (r,) = read.first_release(store, "us_gdp_real").to_pylist()
+        assert r["known_at"] == utc(2026, 1, 20, 12)
+        m = read.vintage_matrix(store, "us_gdp_real", date(2026, 1, 1), date(2026, 12, 31))
+        assert m.column_names == ["period", "2026-01-20"]
+
+
+def test_rule_listed_but_unpublished_falls_back_with_warning(tmp_path):
+    rows = [obs("GDPC1", Q3, 100.0, utc(2026, 1, 10), rule=1)]
+    syncs = [(date(2026, 2, 2), utc(2026, 2, 2), 2)]
+    with _store_with_syncs(tmp_path, "s", rows, syncs) as store:
+        with pytest.warns(read.RuleVersionFallback):
+            t = read.series_asof(store, "us_gdp_real", utc(2026, 3, 1))
+        assert values(t) == [("2008Q3", 100.0)]
+
+
+def test_vintage_dates_are_provider_local(tmp_path):
+    # end of 2008-10-30 in Chicago is 2008-10-31 04:59:59 UTC
+    rows = [obs("GDPC1", Q3, 100.0, utc(2008, 10, 31, 4, 59, 59))]
+    with make_store(tmp_path, "s", rows) as store:
+        m = read.vintage_matrix(store, "us_gdp_real", date(2008, 10, 30), date(2008, 10, 30))
+    assert m.column_names == ["period", "2008-10-30"]

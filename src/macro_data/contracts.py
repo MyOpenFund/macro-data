@@ -195,7 +195,11 @@ MACRO_FETCH_LOG = _contract(
         _opt("provider_key"),
         _req("request", doc="Request parameters as sorted JSON, keys redacted."),
         _req("status", allowed=FETCH_STATUSES),
-        _req("row_count", pa.int64()),
+        _req(
+            "payload_bytes",
+            pa.int64(),
+            doc="Size of the archived answer; independent of the parser, so reruns are stable.",
+        ),
         _opt("archive_ref"),
         _opt("payload_sha256"),
     ),

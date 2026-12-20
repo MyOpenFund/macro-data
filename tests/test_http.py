@@ -84,3 +84,12 @@ def test_error_message_has_no_url_or_key():
     with pytest.raises(HttpError) as exc:
         cl.get("https://x/a", params={"api_key": "secret"})
     assert "secret" not in str(exc.value)
+
+
+def test_key_not_logged_by_httpx(caplog):
+    import logging
+
+    caplog.set_level(logging.DEBUG)
+    cl, _ = make(lambda req: httpx.Response(200, json={}))
+    cl.get("https://x/a", params={"api_key": "SECRETKEY123"})
+    assert "SECRETKEY123" not in caplog.text
