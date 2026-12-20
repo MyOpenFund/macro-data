@@ -104,6 +104,9 @@ Every choice the method does not fix is a parameter with a documented default.
   cases move a row later on a rebuild (never earlier): a schedule first captured after an
   off-calendar vintage was built, or a capture imported with an old timestamp. A same-day delay
   seen only after the event is not applied (the row keeps the scheduled time).
+- Eurostat news releases corrected in place are excluded (their original values are lost),
+  except a correction of the component weights only: kept when the text says so explicitly and
+  no rate read carries Eurostat's `rr` mark (`corrected_weights_only` in the report).
 - Eurostat news releases: an unreadable release is reported (`unreadable_release`) when a later
   release parses; the newest unreadable one fails the build (a layout change).
 - The euro area is EA21 since January 2026: monthly Eurostat series use `EA21`, which a future
