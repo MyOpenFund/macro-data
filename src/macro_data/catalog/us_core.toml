@@ -1,0 +1,225 @@
+# US core series (spec §7): curated entries beyond the FRED-MD/QD panels.
+# Each series lists dated provider segments by vintage date (spec §6.1): one provider per
+# vintage range, never a union. release_id = "<provider>.<release>" of calendar/rules.toml.
+
+[[series]]
+series_id = "us_cpi_sa_index"
+title = "CPI, all items, SA"
+area = "us"
+concept = "price"
+unit = "index 1982-1984=100"
+frequency = "M"
+seasonal_adjustment = "SA"
+pit_tier = "A"
+release_id = "bls.cpi"
+headline_transform = "mom_pct"
+surprise_methods = ["nowcast", "naive"]
+[[series.segment]]
+source_code = "alfred"
+provider_key = "CPIAUCSL"
+
+[[series]]
+series_id = "us_cpi_core_sa_index"
+title = "CPI, all items less food and energy, SA"
+area = "us"
+concept = "price"
+unit = "index 1982-1984=100"
+frequency = "M"
+seasonal_adjustment = "SA"
+pit_tier = "A"
+release_id = "bls.cpi"
+headline_transform = "mom_pct"
+surprise_methods = ["nowcast", "naive"]
+[[series.segment]]
+source_code = "alfred"
+provider_key = "CPILFESL"
+
+[[series]]
+series_id = "us_pce_price_index"
+title = "PCE price index, SA"
+area = "us"
+concept = "price"
+unit = "index 2017=100"
+frequency = "M"
+seasonal_adjustment = "SA"
+pit_tier = "A"
+release_id = "bea.personal_income"
+headline_transform = "mom_pct"
+surprise_methods = ["nowcast", "naive"]
+[[series.segment]]
+source_code = "alfred"
+provider_key = "PCEPI"
+
+[[series]]
+series_id = "us_pce_core_price_index"
+title = "PCE price index less food and energy, SA"
+area = "us"
+concept = "price"
+unit = "index 2017=100"
+frequency = "M"
+seasonal_adjustment = "SA"
+pit_tier = "A"
+release_id = "bea.personal_income"
+headline_transform = "mom_pct"
+surprise_methods = ["nowcast", "naive"]
+[[series.segment]]
+source_code = "alfred"
+provider_key = "PCEPILFE"
+
+[[series]]
+series_id = "us_payrolls"
+title = "All employees, total nonfarm, SA"
+area = "us"
+concept = "labour"
+unit = "thousands of persons"
+frequency = "M"
+seasonal_adjustment = "SA"
+pit_tier = "A"
+release_id = "bls.employment_situation"
+headline_transform = "diff"
+surprise_methods = ["naive"]
+[[series.segment]]
+source_code = "alfred"
+provider_key = "PAYEMS"
+
+[[series]]
+series_id = "us_unemployment_rate"
+title = "Unemployment rate, SA"
+area = "us"
+concept = "labour"
+unit = "percent"
+frequency = "M"
+seasonal_adjustment = "SA"
+pit_tier = "A"
+release_id = "bls.employment_situation"
+headline_transform = "level"
+surprise_methods = ["naive"]
+[[series.segment]]
+source_code = "alfred"
+provider_key = "UNRATE"
+
+[[series]]
+series_id = "us_ahe_private"
+title = "Average hourly earnings, total private, SA"
+area = "us"
+concept = "labour"
+unit = "dollars per hour"
+frequency = "M"
+seasonal_adjustment = "SA"
+pit_tier = "A"
+release_id = "bls.employment_situation"
+headline_transform = "mom_pct"
+surprise_methods = ["naive"]
+[[series.segment]]
+source_code = "alfred"
+provider_key = "CES0500000003"
+
+[[series]]
+series_id = "us_initial_claims"
+title = "Initial claims, SA"
+area = "us"
+concept = "labour"
+unit = "number"
+frequency = "W"
+seasonal_adjustment = "SA"
+pit_tier = "A"
+release_id = "dol.claims"
+headline_transform = "level"
+surprise_methods = ["naive"]
+[[series.segment]]
+source_code = "alfred"
+provider_key = "ICSA"
+
+[[series]]
+series_id = "us_gdp_real"
+title = "Real gross domestic product, SAAR"
+area = "us"
+concept = "activity"
+unit = "billions of chained 2017 dollars"
+frequency = "Q"
+seasonal_adjustment = "SAAR"
+pit_tier = "A"
+release_id = "bea.gdp"
+headline_transform = "qoq_saar"
+surprise_methods = ["nowcast", "survey", "naive"]
+[[series.segment]]
+source_code = "alfred"
+provider_key = "GDPC1"
+
+[[series]]
+series_id = "us_ip_index"
+title = "Industrial production index, SA"
+area = "us"
+concept = "activity"
+unit = "index 2017=100"
+frequency = "M"
+seasonal_adjustment = "SA"
+pit_tier = "A"
+release_id = "fed.g17"
+headline_transform = "mom_pct"
+surprise_methods = ["naive"]
+[[series.segment]]
+source_code = "alfred"
+provider_key = "INDPRO"
+
+[[series]]
+series_id = "us_retail_sales"
+title = "Advance retail sales, retail and food services, SA"
+area = "us"
+concept = "activity"
+unit = "millions of dollars"
+frequency = "M"
+seasonal_adjustment = "SA"
+pit_tier = "A"
+release_id = "census.retail_sales"
+headline_transform = "mom_pct"
+surprise_methods = ["naive"]
+[[series.segment]]
+source_code = "alfred"
+provider_key = "RSAFS"
+
+[[series]]
+series_id = "us_empire_general"
+title = "Empire State manufacturing survey, current general business conditions, SA"
+area = "us"
+concept = "survey"
+unit = "diffusion index"
+frequency = "M"
+seasonal_adjustment = "SA"
+pit_tier = "A"
+release_id = "nyfed.empire_state"
+headline_transform = "level"
+surprise_methods = ["naive"]
+[[series.segment]]
+source_code = "alfred"
+provider_key = "GACDINA066MNFRBNY"
+
+[[series]]
+series_id = "us_philly_general"
+title = "Philadelphia Fed manufacturing outlook, current general activity, SA"
+area = "us"
+concept = "survey"
+unit = "diffusion index"
+frequency = "M"
+seasonal_adjustment = "SA"
+pit_tier = "A"
+release_id = "philly.manufacturing_outlook"
+headline_transform = "level"
+surprise_methods = ["naive"]
+[[series.segment]]
+source_code = "alfred"
+provider_key = "GACDFSA066MSFRBPHI"
+
+[[series]]
+series_id = "us_gdpnow"
+title = "Atlanta Fed GDPNow real GDP nowcast"
+area = "us"
+concept = "nowcast"
+unit = "percent, SAAR"
+frequency = "Q"
+pit_tier = "A"
+headline_transform = "level"
+surprise_methods = []
+[[series.segment]]
+source_code = "alfred"
+provider_key = "GDPNOW"
