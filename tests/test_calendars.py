@@ -71,7 +71,9 @@ def test_bls_needs_contact(monkeypatch):
     from macro_data.adapters.base import FetchRequest
 
     monkeypatch.delenv("MACRO_DATA_CONTACT_EMAIL", raising=False)
-    with pytest.raises(RuntimeError, match="MACRO_DATA_CONTACT_EMAIL"):
+    from macro_data.adapters.base import MissingKeyError
+
+    with pytest.raises(MissingKeyError, match="MACRO_DATA_CONTACT_EMAIL"):
         list(CalendarAdapter("bls").fetch(FetchRequest("calendar", ())))
 
 
@@ -171,3 +173,24 @@ def test_date_only_event_uses_rule(archive):
         t[0]["released_at"] == utc(2026, 3, 2, 10, 0) and t[0]["known_at_basis"] == "release_rule"
     )
     assert t[0]["round"] == "flash" and t[0]["reference_period"] == "unstated"
+
+
+def test_unreadable_capture_superseded_and_lenient(archive):
+    put(archive, cal(ev("20261210", "083000")), utc(2026, 11, 20))
+    put(archive, b"<html>Access Denied</html>", utc(2026, 11, 21))
+    # newest capture unreadable: the calendar's own build fails, dating stays lenient
+    with pytest.raises(ParseError):
+        build(archive)
+    lenient = build_releases(
+        archive,
+        CAT,
+        RULES,
+        {"bls_calendar": CalendarAdapter("bls", contact="x")},
+        source_code="bls_calendar",
+        rule_version=1,
+        now=utc(2026, 12, 31),
+        lenient=True,
+    )
+    assert calendar_times(lenient.table)  # the good capture still dates observations
+    put(archive, cal(ev("20261210", "083000")), utc(2026, 11, 22))
+    assert build(archive).num_rows == 1  # superseded by a later readable capture

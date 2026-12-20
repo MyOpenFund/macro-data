@@ -84,6 +84,9 @@ INDEPENDENT_DOCUMENTS = frozenset({"eurostat_releases"})
 # Sources whose archive request key is the provider key (one fetch per provider series).
 REQUEST_IS_KEY = frozenset({"alfred", "ecb_rtd"})
 MATCH_WINDOW_DAYS = 10
+# A curve point first captured more than this many days after its rule publication time was not
+# observed when published (a capture gap or a backfill): tier C at the capture, not tier B.
+MAX_CAPTURE_LAG_DAYS = 7
 EURO_PROVIDERS = frozenset({"eurostat", "ecb", "bundesbank"})
 # Spec §17 S2 (``initial_backfill``): in a series' first ALFRED vintage, only the latest period
 # can be a first print; every earlier period was released (and possibly revised) before ALFRED
@@ -389,6 +392,7 @@ def build_observations(
     tier_b_since: Mapping[str, date] | None = None,
     now: datetime | None = None,
     match_window_days: int = MATCH_WINDOW_DAYS,
+    max_capture_lag_days: int = MAX_CAPTURE_LAG_DAYS,
 ) -> BuildResult:
     """Rows of ``macro_observations`` for one source, from everything archived for it."""
     now = (now or datetime.now(UTC)).astimezone(UTC)
@@ -445,7 +449,9 @@ def build_observations(
                 findings.append(Finding("incomplete_fetch", key, fid))
         elif superseded:
             findings.append(Finding("superseded_bad_payload", key, f"{fid}: {problem}"))
-        elif source_code in INDEPENDENT_DOCUMENTS:
+        elif source_code in INDEPENDENT_DOCUMENTS and any(
+            g > pages[0].fetched_at for g in good_after.values()
+        ):
             # one release document among many, chosen by a guessed type: report, do not block
             findings.append(Finding("unreadable_release", key, f"{fid}: {problem}"))
         else:
@@ -528,6 +534,9 @@ def build_observations(
                 and (
                     v.fetched_at == first_capture.get(key)
                     or _published_before(entry, v, rules, first_capture.get(key))
+                    or _published_before(
+                        entry, v, rules, v.fetched_at - timedelta(days=max_capture_lag_days)
+                    )
                 )
             ):
                 # tier-C prefix (spec §6.2): history first seen in the provider series' first
@@ -747,8 +756,14 @@ def build_releases(
     source_code: str,
     rule_version: int,
     now: datetime | None = None,
+    lenient: bool = False,
 ) -> BuildResult:
     """Rows of ``macro_releases`` from archived calendar captures (plan Task 16).
+
+    An unreadable capture superseded by a later readable one of the same file is reported
+    (``superseded_bad_payload``); the newest one failing fails the build. ``lenient=True`` skips
+    every unreadable capture (used to date observations, so one bad capture never re-dates
+    rows already built).
 
     One fact per scheduled event, keyed by ``(source_code, release_id, valid_date, round)`` with
     ``valid_date`` = the scheduled day (calendars often do not state the reference period; it is
@@ -775,7 +790,19 @@ def build_releases(
         archive.iter(source_code, kind="calendar"), key=lambda x: (x[1].fetched_at, x[0])
     )
     for _ref, r in captures:
-        table = adapter.parse(r)  # ParseError propagates: the run fails
+        try:
+            table = adapter.parse(r)
+        except ParseError as exc:
+            later_good = any(
+                x[1].request_key == r.request_key
+                and x[1].fetched_at > r.fetched_at
+                and _parses(adapter, x[1])
+                for x in captures
+            )
+            if lenient or later_good:
+                findings.append(Finding("superseded_bad_payload", r.request_key, str(exc)))
+                continue
+            raise
         if table.num_rows == 0:
             # events but none of our releases: a title change would silently stop the calendar
             findings.append(
@@ -829,6 +856,14 @@ def build_releases(
     if table.num_rows:
         table = conform(MACRO_RELEASES, table, now=now)
     return BuildResult(table, findings)
+
+
+def _parses(adapter: Adapter, r: FetchResult) -> bool:
+    try:
+        adapter.parse(r)
+    except ParseError:
+        return False
+    return True
 
 
 def calendar_times(releases: pa.Table) -> dict[tuple[str, date], tuple[datetime, str]]:

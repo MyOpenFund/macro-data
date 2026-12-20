@@ -105,3 +105,12 @@ def test_multi_year_backfill_is_tier_c(archive):
     put(archive, feed(entry("2025-01-02", "4.57")), utc(2026, 12, 20, 10, 0, 5))
     rows = ten(build(archive))
     assert [(r["pit_tier"], r["known_at_basis"]) for r in rows] == [("C", "backfill_fetch")] * 2
+
+
+def test_capture_gap_points_are_tier_c(archive):
+    put(archive, feed(entry("2025-06-02", "4.40")), utc(2025, 6, 3, 1))
+    # next capture 18 months later: points published meanwhile were not observed then
+    put(archive, feed(entry("2025-06-02", "4.40"), entry("2025-09-02", "4.20")), utc(2026, 12, 21))
+    rows = ten(build(archive))
+    late = next(r for r in rows if str(r["valid_date"]) == "2025-09-02")
+    assert late["pit_tier"] == "C" and late["known_at"] == utc(2026, 12, 21)

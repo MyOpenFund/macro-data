@@ -82,6 +82,8 @@ Every choice the method does not fix is a parameter with a documented default.
 | ECB RTD vintage time | end of the Economic Bulletin day, Berlin | `build.RTD_TZ` | vintages carry dates only |
 | RTDSM vintage day | last day of the vintage quarter's middle month, end of day New York | `adapters/philly.py` | later than the documented mid-month date |
 | SPF known_at | official News Release Date, end of day New York; rounds before 1990 Q2 left out | `adapters/philly.py` | spec §17 B2 |
+| curve capture lag | 7 days | `build_observations(max_capture_lag_days=)` | a point first seen later than this after publication was not observed then: tier C |
+| calendar dating | schedules captured before the event only | `build.calendar_times` | a later capture never re-dates built rows |
 | RTD → Eurostat boundary | RTD vintages to 2026-12-31, Eurostat captures from 2027-01-01 | `catalog/ea_core.toml` | first full year of the daily job |
 
 ## Known limits
@@ -98,6 +100,12 @@ Every choice the method does not fix is a parameter with a documented default.
   and `unstated` otherwise.
 - German inflation-linked yields are not in the Bundesbank term-structure data (per-bond real
   yields only, `BBSSY`); a 10y real yield would be interpolated: chantier 2.
+- Release calendars date observations only from schedules captured before the event. Rare
+  cases move a row later on a rebuild (never earlier): a schedule first captured after an
+  off-calendar vintage was built, or a capture imported with an old timestamp. A same-day delay
+  seen only after the event is not applied (the row keeps the scheduled time).
+- Eurostat news releases: an unreadable release is reported (`unreadable_release`) when a later
+  release parses; the newest unreadable one fails the build (a layout change).
 - The euro area is EA21 since January 2026: monthly Eurostat series use `EA21`, which a future
   enlargement replaces with a dated segment.
 

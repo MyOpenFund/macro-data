@@ -23,7 +23,7 @@ from zoneinfo import ZoneInfo
 
 import pyarrow as pa
 
-from macro_data.adapters.base import FetchRequest, ParseError
+from macro_data.adapters.base import FetchRequest, MissingKeyError, ParseError
 from macro_data.archive import FetchResult
 from macro_data.http import RateLimitedClient, client
 
@@ -217,7 +217,7 @@ class CalendarAdapter:
             if self.kind == "bls":
                 agent = self._contact or os.environ.get(CONTACT_ENV)
                 if not agent:
-                    raise RuntimeError(
+                    raise MissingKeyError(
                         f"{CONTACT_ENV} is not set: BLS serves its calendar only to clients that "
                         "identify themselves by a contact e-mail; BLS dates then come from FRED"
                     )

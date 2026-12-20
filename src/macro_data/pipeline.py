@@ -211,6 +211,7 @@ def calendar_from_archive(
                 {code: CalendarAdapter(kind, contact="unused")},
                 source_code=code,
                 rule_version=RULE_VERSION,
+                lenient=True,
             )
         except (ParseError, BatchInvalid):
             continue
