@@ -1,0 +1,169 @@
+import json
+from datetime import UTC, date, datetime
+
+import httpx
+import pytest
+from open_data_store.config import StoreConfig
+from open_data_store.publisher import approve_contract, publish_pending
+from open_data_store.reader import Store
+
+from macro_data.adapters.base import FetchRequest
+from macro_data.adapters.fred import FredAdapter
+from macro_data.archive import RawArchive
+from macro_data.catalog import CatalogEntry, Segment, load_catalog
+from macro_data.contracts import MACRO_FETCH_LOG, MACRO_OBSERVATIONS, contracts
+from macro_data.http import RateLimitedClient
+from macro_data.pipeline import backfill, build, fetch, publish, verify
+from macro_data.timing import load_rules
+
+KEYS = ("AAA", "BBB", "CCC", "DDD")
+CAT = load_catalog(
+    [],
+    generated=[
+        CatalogEntry(
+            series_id=f"us_test_{k.lower()}",
+            title=k,
+            area="us",
+            concept="c",
+            unit="u",
+            frequency="M",
+            segments=(Segment("alfred", k, None, None),),
+            pit_tier="A",
+            release_id="bls.cpi",
+        )
+        for k in KEYS
+    ],
+)
+OBS = {
+    "count": 2,
+    "observations": [
+        {
+            "date": "2008-09-01",
+            "value": "1.5",
+            "realtime_start": "2008-10-16",
+            "realtime_end": "2009-02-19",
+        },
+        {
+            "date": "2008-09-01",
+            "value": "1.6",
+            "realtime_start": "2009-02-20",
+            "realtime_end": "9999-12-31",
+        },
+    ],
+}
+
+
+def adapter(fail_on=None, calls=None):
+    def handler(req):
+        sid = req.url.params["series_id"]
+        if calls is not None:
+            calls.append(sid)
+        if sid == fail_on:
+            return httpx.Response(503)
+        return httpx.Response(200, json=OBS)
+
+    cl = RateLimitedClient(
+        "alfred", rate_per_min=60000, transport=httpx.MockTransport(handler), sleep=lambda s: None
+    )
+    return FredAdapter("dummy", cl, frequency={k: "M" for k in KEYS})
+
+
+@pytest.fixture
+def archive(tmp_path):
+    return RawArchive(tmp_path / "archive")
+
+
+def built(archive):
+    return build(archive, CAT, load_rules(), {"alfred": adapter()}, source_code="alfred")
+
+
+def test_dry_run_writes_nothing(archive, tmp_path):
+    res = fetch(adapter(), [FetchRequest("observations", KEYS)], archive, write=False)
+    assert res.status == "ok" and res.counts["fetched"] == 4
+    assert not archive.root.exists() or not any(archive.root.rglob("*.bin"))
+    fetch(adapter(), [FetchRequest("observations", KEYS)], archive)
+    b = built(archive)
+    landing = tmp_path / "landing"
+    p = publish(
+        {MACRO_OBSERVATIONS: b.tables["macro_observations"]},
+        landing=landing,
+        run_id="r",
+        write=False,
+    )
+    assert p.status == "ok" and p.counts["macro_observations_v1"] == 8
+    assert not landing.exists()
+
+
+def test_publish_writes_landing_batches(archive, tmp_path):
+    fetch(adapter(), [FetchRequest("observations", KEYS)], archive)
+    b = built(archive)
+    assert b.status == "ok" and b.counts == {"observations": 8, "fetch_log": 4}
+    landing = tmp_path / "landing"
+    tables = {
+        MACRO_OBSERVATIONS: b.tables["macro_observations"],
+        MACRO_FETCH_LOG: b.tables["macro_fetch_log"],
+    }
+    p = publish(tables, landing=landing, run_id="r", write=True)
+    assert p.status == "ok"
+    dirs = sorted(d.name for d in landing.iterdir())
+    assert dirs == ["macro_fetch_log_v1", "macro_observations_v1", "sources_v1"]
+    again = publish(tables, landing=landing, run_id="r2", write=True)
+    assert again.batches[1:] == p.batches[1:]  # same rows, same batch ids (sources restamped)
+
+
+def test_backfill_resumes_after_failure(archive):
+    calls = []
+    first = backfill(adapter(fail_on="CCC", calls=calls), list(KEYS), archive)
+    assert first.status == "error"
+    assert calls[:2] == ["AAA", "BBB"] and "DDD" not in calls
+    calls.clear()
+    second = backfill(adapter(calls=calls), list(KEYS), archive)
+    assert second.status == "ok" and calls == ["CCC", "DDD"]
+    assert second.counts["skipped_done"] == 2
+
+
+def test_parse_error_is_error(archive):
+    def handler(req):
+        return httpx.Response(200, content=b'{"count": 1, "obs": []}')
+
+    cl = RateLimitedClient("alfred", rate_per_min=60000, transport=httpx.MockTransport(handler))
+    a = FredAdapter("k", cl, frequency={"AAA": "M"})
+    res = fetch(a, [FetchRequest("observations", ("AAA",))], archive)
+    assert res.status == "error" and res.findings[0].code == "parse_error"
+    assert list(archive.iter("alfred"))  # the bad payload stays archived for diagnosis
+
+
+def test_end_to_end_local_store(archive, tmp_path):
+    fetch(adapter(), [FetchRequest("observations", KEYS)], archive)
+    b = built(archive)
+    cfg = StoreConfig(data_root=tmp_path / "store", catalog=str(tmp_path / "meta.ducklake"))
+    for c in contracts():
+        approve_contract(cfg, c, "test")
+    from open_data_store.contracts.standard.sources import SOURCES
+
+    approve_contract(cfg, SOURCES, "test")
+    tables = {
+        MACRO_OBSERVATIONS: b.tables["macro_observations"],
+        MACRO_FETCH_LOG: b.tables["macro_fetch_log"],
+    }
+    publish(tables, landing=cfg.landing, run_id="r", write=True)
+    rep = publish_pending(cfg, run_id="p1")
+    assert rep.exit_code == 0, rep.to_json()
+    with Store.open(cfg) as store:
+        early = store.read_asof(
+            "macro_observations", datetime(2009, 1, 1, tzinfo=UTC), filters={"provider_key": "AAA"}
+        ).to_pylist()
+        assert [(r["valid_date"], r["value"]) for r in early] == [(date(2008, 9, 1), 1.5)]
+        late = store.read_asof("macro_observations", filters={"provider_key": "AAA"}).to_pylist()
+        assert [r["value"] for r in late] == [1.6]
+        v = verify(b.tables["macro_observations"], store, source_code="alfred")
+        assert v.status == "ok", v.to_dict()
+    # a rerun over the same archive republishes identical rows: no conflict
+    publish(tables, landing=cfg.landing, run_id="r2", write=True)
+    rep2 = publish_pending(cfg, run_id="p2")
+    assert rep2.exit_code == 0, rep2.to_json()
+
+
+def test_report_json_serialisable(archive):
+    fetch(adapter(), [FetchRequest("observations", KEYS)], archive)
+    json.dumps(built(archive).to_dict())

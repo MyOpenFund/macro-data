@@ -1,0 +1,277 @@
+"""Command line: ``macro-data <command>`` (spec §5, plan Task 10).
+
+Operator order: ``catalog sync`` → ``fetch`` → ``build`` → ``publish`` (then ``verify``).
+Every command is a dry run unless ``--write``. Exit codes: 0 ok, 3 degraded, 1 error, 2 usage.
+Paths come from the environment: ``MACRO_DATA_ARCHIVE`` (raw archive), ``MACRO_DATA_LANDING``
+(landing zone; default: the open-data-store landing of ``OPEN_DATA_STORE_*``), and
+``MACRO_DATA_REPORTS`` (a JSON report per run, optional).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from collections.abc import Sequence
+from datetime import UTC, datetime
+from pathlib import Path
+
+from macro_data import RULE_VERSION, __version__
+from macro_data.adapters.base import Adapter, FetchRequest, allowed_adapters
+from macro_data.adapters.fred import FredAdapter
+from macro_data.adapters.fredmd import FredMdAdapter
+from macro_data.archive import ArchiveError, RawArchive
+from macro_data.build import build_catalog_rows
+from macro_data.catalog import Catalog
+from macro_data.contracts import MACRO_FETCH_LOG, MACRO_OBSERVATIONS, MACRO_SERIES, contracts
+from macro_data.pipeline import (
+    StepResult,
+    backfill,
+    build,
+    exit_code,
+    fetch,
+    full_catalog,
+    new_run_id,
+    publish,
+    verify,
+    worst,
+)
+from macro_data.timing import load_rules
+
+LANDING_ENV = "MACRO_DATA_LANDING"
+REPORTS_ENV = "MACRO_DATA_REPORTS"
+SOURCES_WITH_ADAPTER = ("alfred", "fredmd")
+
+
+class UsageError(Exception):
+    pass
+
+
+def make_adapter(source_code: str, catalog: Catalog) -> Adapter:
+    if source_code == "alfred":
+        freq = {
+            k: catalog.provider_series("alfred", k).frequency for k in catalog.keys_for("alfred")
+        }
+        return FredAdapter(frequency=freq)
+    if source_code == "fredmd":
+        return FredMdAdapter()
+    raise UsageError(f"no adapter for source {source_code!r} in this version")
+
+
+def _landing() -> Path:
+    if os.environ.get(LANDING_ENV):
+        return Path(os.environ[LANDING_ENV])
+    from open_data_store.config import StoreConfig
+
+    try:
+        return StoreConfig.from_env().landing
+    except RuntimeError as exc:
+        raise UsageError(f"set {LANDING_ENV} or the open-data-store variables ({exc})") from exc
+
+
+def _archive() -> RawArchive:
+    try:
+        return RawArchive()
+    except ArchiveError as exc:
+        raise UsageError(str(exc)) from exc
+
+
+def _check_source(source: str) -> None:
+    if source not in SOURCES_WITH_ADAPTER:
+        raise UsageError(f"unknown source {source!r}: one of {', '.join(SOURCES_WITH_ADAPTER)}")
+    enabled = allowed_adapters()
+    if enabled and source not in enabled:
+        raise UsageError(f"source {source!r} is not in MACRO_DATA_ADAPTERS ({','.join(enabled)})")
+
+
+def _report(command: str, results: Sequence[StepResult], run_id: str) -> int:
+    status = worst(results)
+    doc = {
+        "run_id": run_id,
+        "command": command,
+        "version": __version__,
+        "rule_version": RULE_VERSION,
+        "finished_at": datetime.now(UTC).isoformat(),
+        "status": status,
+        "steps": [r.to_dict() for r in results],
+    }
+    text = json.dumps(doc, indent=2, sort_keys=True, default=str)
+    print(text)
+    reports = os.environ.get(REPORTS_ENV)
+    if reports:
+        Path(reports).mkdir(parents=True, exist_ok=True)
+        (Path(reports) / f"{run_id}-{command.replace(' ', '-')}.json").write_text(text)
+    return exit_code(status)
+
+
+def _keys(args, catalog: Catalog) -> list[str]:
+    if args.keys:
+        return list(args.keys)
+    if getattr(args, "series_file", None):
+        lines = Path(args.series_file).read_text().split()
+        return [x for x in lines if x and not x.startswith("#")]
+    return catalog.keys_for(args.source)
+
+
+def cmd_catalog_sync(args, run_id: str) -> list[StepResult]:
+    archive = _archive()
+    catalog = full_catalog(archive)
+    now = datetime.now(UTC)
+    redistribution = {}
+    if any(True for _ in archive.iter("alfred", kind="meta")):
+        meta_adapter = FredAdapter()
+        for _ref, r in archive.iter("alfred", kind="meta"):
+            row = meta_adapter.parse(r).to_pylist()[0]
+            redistribution[("alfred", row["provider_key"])] = row["redistribution"]
+    table = build_catalog_rows(
+        catalog,
+        valid_from=now.date(),
+        known_at=now,
+        rule_version=RULE_VERSION,
+        redistribution=redistribution,
+    )
+    res = publish({MACRO_SERIES: table}, landing=_landing(), run_id=run_id, write=args.write)
+    res.step = "catalog sync"
+    return [res]
+
+
+def cmd_fetch(args, run_id: str) -> list[StepResult]:
+    _check_source(args.source)
+    archive = _archive()
+    catalog = full_catalog(archive)
+    adapter = make_adapter(args.source, catalog)
+    if args.source == "fredmd":
+        index = fetch(adapter, [FetchRequest("index", ("index",))], archive, write=args.write)
+        if index.status == "error" or not args.write:
+            return [index]
+        _ref, latest = list(archive.history("fredmd", "index", "index"))[-1]
+        have = set(archive.request_keys("fredmd", "vintage"))
+        urls = [u for u in adapter.list_files(latest) if u.rsplit("/", 1)[-1] not in have]
+        return [index, fetch(adapter, [FetchRequest("vintage", tuple(urls))], archive)]
+    kind = args.kind or "observations"
+    req = FetchRequest(kind, tuple(_keys(args, catalog)))
+    if not args.write:
+        res = StepResult("fetch", counts={"would_fetch": len(req.keys)})
+        return [res]
+    return [fetch(adapter, [req], archive, write=True)]
+
+
+def cmd_backfill(args, run_id: str) -> list[StepResult]:
+    _check_source(args.source)
+    if args.source != "alfred":
+        raise UsageError("backfill supports --source alfred")
+    archive = _archive()
+    catalog = full_catalog(archive)
+    keys = _keys(args, catalog)
+    if not args.write:
+        from macro_data.pipeline import complete_keys
+
+        done = complete_keys(archive, "alfred")
+        return [StepResult("backfill", counts={"todo": len([k for k in keys if k not in done])})]
+    return [backfill(make_adapter("alfred", catalog), keys, archive)]
+
+
+def _build(args) -> StepResult:
+    _check_source(args.source)
+    archive = _archive()
+    catalog = full_catalog(archive)
+    adapters = {args.source: make_adapter(args.source, catalog)}
+    return build(archive, catalog, load_rules(), adapters, source_code=args.source)
+
+
+def cmd_build(args, run_id: str) -> list[StepResult]:
+    res = _build(args)
+    if res.status == "error":
+        return [res]
+    tables = {
+        MACRO_OBSERVATIONS: res.tables[MACRO_OBSERVATIONS.name],
+        MACRO_FETCH_LOG: res.tables[MACRO_FETCH_LOG.name],
+    }
+    return [res, publish(tables, landing=_landing(), run_id=run_id, write=args.write)]
+
+
+def cmd_publish(args, run_id: str) -> list[StepResult]:
+    from open_data_store.config import StoreConfig
+    from open_data_store.publisher import publish_pending
+
+    res = StepResult("publish store")
+    try:
+        cfg = StoreConfig.from_env()
+    except RuntimeError as exc:
+        raise UsageError(str(exc)) from exc
+    tables = sorted({c.table_name for c in contracts()} | {"sources_v1"})
+    if not args.write:
+        res.counts = {"tables": len(tables)}
+        return [res]
+    rep = publish_pending(cfg, run_id=run_id, tables=tables)
+    res.counts = {"exit_code": rep.exit_code}
+    if rep.exit_code == 3:
+        res.worsen("degraded")
+    elif rep.exit_code != 0:
+        res.worsen("error")
+    return [res]
+
+
+def cmd_verify(args, run_id: str) -> list[StepResult]:
+    from open_data_store.config import StoreConfig
+    from open_data_store.reader import Store
+
+    res = _build(args)
+    if res.status == "error":
+        return [res]
+    with Store.open(StoreConfig.from_env()) as store:
+        return [res, verify(res.tables[MACRO_OBSERVATIONS.name], store, source_code=args.source)]
+
+
+def cmd_report(args, run_id: str) -> list[StepResult]:
+    return [_build(args)]
+
+
+def parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="macro-data", description=__doc__.splitlines()[0])
+    p.add_argument("--version", action="version", version=__version__)
+    sub = p.add_subparsers(dest="command", required=True)
+
+    cat = sub.add_parser("catalog", help="catalogue commands")
+    catsub = cat.add_subparsers(dest="catalog_command", required=True)
+    sync = catsub.add_parser("sync", help="write the macro_series batch")
+    sync.add_argument("--write", action="store_true")
+    sync.set_defaults(func=cmd_catalog_sync, name="catalog sync")
+
+    for name, func, help_ in (
+        ("fetch", cmd_fetch, "fetch and archive provider answers"),
+        ("backfill", cmd_backfill, "resumable full fetch (ALFRED)"),
+        ("build", cmd_build, "build tables from the archive and write landing batches"),
+        ("verify", cmd_verify, "rebuild from the archive and compare with the store"),
+        ("report", cmd_report, "dry-run build and print its findings"),
+    ):
+        sp = sub.add_parser(name, help=help_)
+        sp.add_argument("--source", required=True)
+        sp.add_argument("--write", action="store_true")
+        if name in ("fetch", "backfill"):
+            sp.add_argument("--keys", nargs="*")
+            sp.add_argument("--series-file")
+        if name == "fetch":
+            sp.add_argument("--kind", choices=("observations", "meta", "release_dates"))
+        sp.set_defaults(func=func, name=name)
+
+    pub = sub.add_parser("publish", help="run the open-data-store publisher on macro tables")
+    pub.add_argument("--write", action="store_true")
+    pub.set_defaults(func=cmd_publish, name="publish")
+    return p
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = parser().parse_args(argv)  # argparse exits 2 on a usage error
+    run_id = new_run_id()
+    try:
+        results = args.func(args, run_id)
+    except UsageError as exc:
+        print(f"macro-data: {exc}", file=sys.stderr)
+        return 2
+    return _report(args.name, results, run_id)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
