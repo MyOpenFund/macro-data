@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes" ?>
+<feed xml:base="https://home.treasury.gov/resource-center/data-chart-center/interest-rates/pages/xml" xmlns:d="http://schemas.microsoft.com/ado/2007/08/dataservices" xmlns:m="http://schemas.microsoft.com/ado/2007/08/dataservices/metadata" xmlns="http://www.w3.org/2005/Atom"> 
+<title type="text">DailyTreasuryRealYieldCurveRateData</title>
+<id>https://home.treasury.gov/resource-center/data-chart-center/interest-rates/pages/xml-item?data=daily_treasury_real_yield_curve</id>
+  <updated>2026-11-24T08:56:16Z</updated>
+  <link rel="self" title="DailyTreasuryRealYieldCurveRateData" href="DailyTreasuryRealYieldCurveRateData"/>
+<entry>
+<title type="text"></title>
+<updated>2026-11-24T08:56:16Z</updated>
+<author><name /></author>
+<category term="TreasuryDataWarehouseModel.DailyTreasuryRealYieldCurveRateDatum" scheme="http://schemas.microsoft.com/ado/2007/08/dataservices/scheme" />
+<content type="application/xml">
+<m:properties>
+<d:NEW_DATE m:type="Edm.DateTime">2025-01-02T00:00:00</d:NEW_DATE>
+<d:TC_5YEAR m:type="Edm.Double">1.97</d:TC_5YEAR>
+<d:TC_7YEAR m:type="Edm.Double">2.11</d:TC_7YEAR>
+<d:TC_10YEAR m:type="Edm.Double">2.23</d:TC_10YEAR>
+<d:TC_20YEAR m:type="Edm.Double">2.40</d:TC_20YEAR>
+<d:TC_30YEAR m:type="Edm.Double">2.48</d:TC_30YEAR>
+</m:properties>
+</content>
+</entry>
+<entry>
+<title type="text"></title>
+<updated>2026-11-24T08:56:16Z</updated>
+<author><name /></author>
+<category term="TreasuryDataWarehouseModel.DailyTreasuryRealYieldCurveRateDatum" scheme="http://schemas.microsoft.com/ado/2007/08/dataservices/scheme" />
+<content type="application/xml">
+<m:properties>
+<d:NEW_DATE m:type="Edm.DateTime">2025-01-03T00:00:00</d:NEW_DATE>
+<d:TC_5YEAR m:type="Edm.Double">2.01</d:TC_5YEAR>
+<d:TC_7YEAR m:type="Edm.Double">2.15</d:TC_7YEAR>
+<d:TC_10YEAR m:type="Edm.Double">2.26</d:TC_10YEAR>
+<d:TC_20YEAR m:type="Edm.Double">2.44</d:TC_20YEAR>
+<d:TC_30YEAR m:type="Edm.Double">2.51</d:TC_30YEAR>
+</m:properties>
+</content>
+</entry>
+</feed>

@@ -129,3 +129,13 @@ effective_from = 1990-01-01
 offset_bdays = 1
 business_calendar = "target"
 source_url = "https://www.bundesbank.de/en/statistics/money-and-capital-markets/interest-rates-and-yields"
+
+# H.15 through ALFRED (DGS* series): the vintage day is already the publication day, so the rule
+# has no offset; 16:30 New York as for h15.
+[[rule]]
+provider = "fed"
+release = "h15_vintage"
+local_time = "16:30"
+tz = "America/New_York"
+effective_from = 1990-01-01
+source_url = "https://www.federalreserve.gov/releases/h15/"

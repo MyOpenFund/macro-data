@@ -58,8 +58,9 @@ from macro_data.timing import (
 __all__ = ["BuildResult", "Finding", "build_catalog_rows", "build_observations"]
 
 FREDMD_TZ = "America/New_York"
-VINTAGE_KINDS = {"alfred": "observations", "fredmd": "vintage"}
-DEFAULT_KIND = "observations"
+# Archive kinds that carry observations, per source.
+VINTAGE_KINDS = {"alfred": ("observations",), "fredmd": ("vintage",), "treasury": ("par", "real")}
+DEFAULT_KINDS = ("observations",)
 # Sources whose versions carry their own vintage day; one fetch per provider series.
 VINTAGE_DATED = frozenset({"alfred"})
 MATCH_WINDOW_DAYS = 10
@@ -101,13 +102,15 @@ class _Version:
     tenor_months: float | None = None
     known: KnownAt | None = None  # set when the version's time is fixed by its source
     window_start: datetime | None = None  # previous capture of the provider series (tier B)
+    observed_at: datetime | None = None  # when a market value was measured (curves)
 
 
 def _groups(archive: RawArchive, source_code: str) -> list[tuple[str, list[FetchResult]]]:
     """Complete fetches, as (fetch_id, pages), ordered by first fetched_at."""
-    kind = VINTAGE_KINDS.get(source_code, DEFAULT_KIND)
+    kinds = VINTAGE_KINDS.get(source_code, DEFAULT_KINDS)
     groups: dict[tuple[str, str], list[tuple[str, FetchResult]]] = defaultdict(list)
-    for ref, r in archive.iter(source_code, kind=kind):
+    found = [x for kind in kinds for x in archive.iter(source_code, kind=kind)]
+    for ref, r in found:
         gid = r.request.get("fetch_group", ref)
         groups[(r.request_key, gid)].append((ref, r))
     out = []
@@ -259,6 +262,7 @@ def _snapshot_versions(
     groups: list[tuple[str, list[FetchResult], pa.Table]],
     source_code: str,
     findings: list[Finding],
+    scope_of=lambda r: r.request_key,
 ) -> dict[tuple[str, str], list[_Version]]:
     """Full-vintage sources (FRED-MD/QD files, tier-B captures): diff successive snapshots.
 
@@ -298,13 +302,16 @@ def _snapshot_versions(
                 findings.append(Finding("revised_vintage_file", label, fid))
             if label is not None and not revised:
                 seen_labels.add(label)
-            snaps.append(((at, fetched, fid, label or ""), fid, fetched, label, keys, known))
+            scope = scope_of(pages[0])
+            snaps.append(((at, fetched, fid, label or ""), fid, fetched, label, keys, known, scope))
     snaps.sort(key=lambda s: s[0])
-    previous: dict[str, dict[str, dict]] = {}
-    last_capture: dict[str, datetime] = {}
-    for order, fid, fetched, label, keys, known in snaps:
+    # A snapshot is complete for its scope only (a FRED-MD panel; a Treasury year file): a period
+    # missing from a later snapshot of the same scope is withdrawn, never one of another scope.
+    previous: dict[tuple[str, str], dict[str, dict]] = {}
+    last_capture: dict[tuple[str, str], datetime] = {}
+    for order, fid, fetched, label, keys, known, scope in snaps:
         for key, periods in keys.items():
-            window = last_capture.get(key)
+            window = last_capture.get((scope, key))
             common = dict(
                 fetch_id=fid,
                 fetched_at=fetched,
@@ -323,10 +330,11 @@ def _snapshot_versions(
                         status=r["status"],
                         curve_id=r["curve_id"],
                         tenor_months=r["tenor_months"],
+                        observed_at=r["observed_at"],
                         **common,
                     )
                 )
-            for period, r in previous.get(key, {}).items():
+            for period, r in previous.get((scope, key), {}).items():
                 if period not in periods:
                     out[(key, period)].append(
                         _Version(
@@ -340,8 +348,8 @@ def _snapshot_versions(
                             **common,
                         )
                     )
-            previous[key] = periods
-            last_capture[key] = fetched
+            previous[(scope, key)] = periods
+            last_capture[(scope, key)] = fetched
     return out
 
 
@@ -413,7 +421,13 @@ def build_observations(
             [_alfred_versions(fid, pages, t, source_code) for fid, pages, t in parsed], findings
         )
     else:
-        versions = _snapshot_versions(parsed, source_code, findings)
+        scope_of = getattr(adapter, "snapshot_scope", lambda r: r.request_key)
+        versions = _snapshot_versions(parsed, source_code, findings, scope_of)
+    first_capture: dict[str, datetime] = {}
+    for (key, _period), vs in versions.items():
+        for v in vs:
+            if v.vintage_day is None:
+                first_capture[key] = min(first_capture.get(key, v.fetched_at), v.fetched_at)
 
     first_vintage: dict[str, date] = {}
     for (key, _period), vs in versions.items():
@@ -458,9 +472,25 @@ def build_observations(
                     key,
                     findings,
                 )
-            elif since is not None and v.period_start < since:
+            elif (since is not None and v.period_start < since) or (
+                since is None
+                and entry.pit_tier == "B"
+                and last_state is None
+                and v.fetched_at == first_capture.get(key)
+            ):
+                # tier-C prefix (spec §6.2): history first seen in the provider series' first
+                # capture (or dated before an explicit tier_b_since) is latest-only backfill
                 tier = "C"
                 known = KnownAt(v.fetched_at, "collected", "backfill_fetch")
+            elif (
+                last_state is None
+                and entry.curve_id is not None
+                and (rule_time := _observation_rule_time(entry.release_id, v, rules)) is not None
+                and (v.window_start is None or rule_time.at > v.window_start)
+            ):
+                # a new curve point is known at its provider's publication rule for its
+                # observation day (spec §17 B1), unless an earlier capture lacked it (late)
+                known = rule_time
             else:
                 # only a release between the previous capture of this provider series and this
                 # one can explain the change; the first capture proves nothing earlier
@@ -508,7 +538,7 @@ def build_observations(
                         v.tenor_months if v.tenor_months is not None else entry.tenor_months
                     ),
                     "fetch_id": v.fetch_id,
-                    "observed_at": None,
+                    "observed_at": v.observed_at,
                     "initial_backfill": backfill_flag,
                 }
             )
@@ -517,6 +547,20 @@ def build_observations(
     if table.num_rows:
         table = conform(MACRO_OBSERVATIONS, table, now=now)
     return BuildResult(table, findings)
+
+
+def _observation_rule_time(
+    release_id: str | None, v: _Version, rules: Sequence[ReleaseRule]
+) -> KnownAt | None:
+    """Publication time of a market point under its release rule (keyed on the observation
+    day), only when a rule exists and the time is not after the capture that saw the point."""
+    if release_id is None:
+        return None
+    provider, release = release_id.split(".", 1)
+    k = release_known_at(provider, release, v.period_start, rules)
+    if k.basis != "release_rule" or k.at > v.fetched_at:
+        return None
+    return k
 
 
 def _later_than(
