@@ -437,3 +437,30 @@ def test_midnight_calendar_entry_does_not_abort(archive):
     res = build(archive, release_calendar=cal)
     assert res.table.num_rows == 1
     assert "calendar_time_refused" in [f.code for f in res.findings]
+
+
+def test_alfred_first_vintage_backfill_flagged(archive):
+    alfred_fetch(
+        archive,
+        [
+            o("2000-01-01", "170.0", "2008-10-16", "2009-01-01"),
+            o("2008-09-01", "216.995", "2008-10-16"),
+            o("2000-01-01", "170.1", "2009-01-02"),
+        ],
+    )
+    rows = {
+        (r["period"], r["value"]): r["initial_backfill"] for r in build(archive).table.to_pylist()
+    }
+    assert rows == {
+        ("2000-01", 170.0): True,
+        ("2008-09", 216.995): False,
+        ("2000-01", 170.1): False,
+    }
+
+
+def test_capture_window_other_series_release_collected(archive):
+    capture(archive, {"2026-09": 2.1}, utc(2026, 10, 2))
+    capture(archive, {"2026-09": 2.2}, utc(2026, 11, 5))
+    cal = {("eurostat.gdp_flash", date(2026, 10, 30)): utc(2026, 10, 30, 10)}
+    got = rows_for(build(archive, source="eurostat", release_calendar=cal), "2026-09")
+    assert got[-1]["known_at"] == utc(2026, 11, 5) and got[-1]["known_at_kind"] == "collected"

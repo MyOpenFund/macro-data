@@ -51,6 +51,7 @@ __all__ = [
 ]
 
 PRODUCER = "macro-data"
+FETCH_LOG_RULE_VERSION = 1
 Status = Literal["ok", "degraded", "error"]
 EXIT = {"ok": 0, "degraded": 3, "error": 1}
 _RANK = {"ok": 0, "degraded": 1, "error": 2}
@@ -183,7 +184,6 @@ def build_fetch_log(
     adapter: Adapter,
     *,
     source_code: str,
-    rule_version: int = RULE_VERSION,
     now: datetime | None = None,
 ) -> pa.Table:
     """Rows of ``macro_fetch_log``, one per archived answer (rebuilt from the archive).
@@ -199,7 +199,9 @@ def build_fetch_log(
                 "known_at": r.fetched_at,
                 "known_at_kind": "collected",
                 "known_at_basis": "fetch_time",
-                "rule_version": rule_version,
+                # a fetch's time is its fetch time under every rule: the column is constant, so
+                # a RULE_VERSION bump never republishes a fetch-log row differently
+                "rule_version": FETCH_LOG_RULE_VERSION,
                 "source_code": source_code,
                 "source_doc_id": None,
                 "fetch_id": ref,
@@ -252,7 +254,6 @@ def build(
             archive,
             adapters[source_code],
             source_code=source_code,
-            rule_version=rule_version,
             now=now,
         )
     except (ParseError, BatchInvalid) as exc:

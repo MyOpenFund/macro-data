@@ -33,6 +33,8 @@ def obs_row(**over):
         "curve_id": None,
         "tenor_months": None,
         "fetch_id": "f1",
+        "observed_at": None,
+        "initial_backfill": False,
     }
     row.update(over)
     return row
@@ -95,3 +97,13 @@ def test_fingerprints_golden():
 def test_release_rounds_and_expectation_source_in_keys():
     assert "round" in mc.MACRO_RELEASES.natural_key
     assert "expectation_source" in mc.MACRO_SURPRISES.natural_key
+
+
+def test_observed_at_nullable_and_backfill_required():
+    c = mc.MACRO_OBSERVATIONS
+    assert c.column("observed_at").nullable and c.column("initial_backfill").nullable is False
+    ts = datetime(2026, 12, 17, 20, 30, tzinfo=UTC)
+    out = conform(c, table([obs_row(observed_at=ts, initial_backfill=True)]))
+    assert out["observed_at"][0].as_py() == ts
+    with pytest.raises(BatchInvalid):
+        conform(c, table([obs_row(initial_backfill=None)]))

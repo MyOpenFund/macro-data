@@ -68,6 +68,8 @@ def obs(key, period_start, value, known, *, source="alfred", tier="A", status="o
         "curve_id": None,
         "tenor_months": None,
         "fetch_id": "f",
+        "observed_at": None,
+        "initial_backfill": False,
     }
 
 

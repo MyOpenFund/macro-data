@@ -63,6 +63,18 @@ DEFAULT_KIND = "observations"
 # Sources whose versions carry their own vintage day; one fetch per provider series.
 VINTAGE_DATED = frozenset({"alfred"})
 MATCH_WINDOW_DAYS = 10
+# Spec §17 S2: a value in a series' first ALFRED vintage whose period ended more than this many
+# days before that vintage was released long before ALFRED recorded it: ``initial_backfill``.
+# About one release cycle plus the usual publication lag, by frequency.
+INITIAL_BACKFILL_LAG_DAYS = {"D": 7, "W": 14, "M": 45, "Q": 120, "S": 200, "A": 400}
+
+
+def _period_end(start: date, frequency: str) -> date:
+    months = {"M": 1, "Q": 3, "S": 6, "A": 12}.get(frequency)
+    if months is None:
+        return start + timedelta(days=6 if frequency == "W" else 0)
+    m = start.month - 1 + months
+    return date(start.year + m // 12, m % 12 + 1, 1) - timedelta(days=1)
 
 
 @dataclass(frozen=True)
@@ -409,6 +421,11 @@ def build_observations(
     else:
         versions = _snapshot_versions(parsed, source_code, findings)
 
+    first_vintage: dict[str, date] = {}
+    for (key, _period), vs in versions.items():
+        for v in vs:
+            if v.vintage_day is not None and v.status != "withdrawn":
+                first_vintage[key] = min(first_vintage.get(key, v.vintage_day), v.vintage_day)
     rows = []
     for (key, period), vs in sorted(versions.items()):
         try:
@@ -459,6 +476,12 @@ def build_observations(
                         )
             if last_known is not None and known.at <= last_known:
                 known = _later_than(v, entry.release_id, rules, source_code, last_known)
+            backfill_flag = bool(
+                v.vintage_day is not None
+                and v.vintage_day == first_vintage.get(key)
+                and (v.vintage_day - _period_end(v.period_start, v.frequency)).days
+                > INITIAL_BACKFILL_LAG_DAYS.get(v.frequency, 45)
+            )
             last_state, last_known = state, known.at
             if known.at > now:
                 findings.append(Finding("held_back_future", key, f"{period} at {known.at}"))
@@ -485,6 +508,8 @@ def build_observations(
                         v.tenor_months if v.tenor_months is not None else entry.tenor_months
                     ),
                     "fetch_id": v.fetch_id,
+                    "observed_at": None,
+                    "initial_backfill": backfill_flag,
                 }
             )
     rows.sort(key=lambda r: (r["provider_key"], r["valid_date"], r["known_at"]))
@@ -593,6 +618,7 @@ def build_catalog_rows(
                     "surprise_methods": ",".join(e.surprise_methods) or None,
                     "revision_risk": e.revision_risk,
                     "history_source": e.history_source,
+                    "first_release_source": e.first_release_source,
                 }
             )
     rows.sort(key=lambda r: (r["source_code"], r["provider_key"]))

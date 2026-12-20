@@ -67,6 +67,9 @@ class CatalogEntry:
     revision_risk: str | None = None
     history_source: str | None = None
     scale: str | None = None
+    # Spec §17 S5: a source serving first releases (flashes) beside the revision source, e.g.
+    # eurostat_releases next to the Eurostat capture; its segments are the one allowed overlap.
+    first_release_source: str | None = None
 
     def __post_init__(self) -> None:
         sid = self.series_id
@@ -98,13 +101,20 @@ class CatalogEntry:
                 raise ValueError(f"{sid}: empty provider_key")
             if s.vintage_from and s.vintage_to and s.vintage_from > s.vintage_to:
                 raise ValueError(f"{sid}: segment {s.provider_key} ends before it starts")
-        ordered = sorted(self.segments, key=lambda s: s.vintage_from or date.min)
+        frs = self.first_release_source
+        if frs is not None and not any(s.source_code == frs for s in self.segments):
+            raise ValueError(f"{sid}: first_release_source {frs!r} has no segment")
+        revision = [s for s in self.segments if s.source_code != frs]
+        if not revision:
+            raise ValueError(f"{sid}: needs a revision segment beside the first-release source")
+        ordered = sorted(revision, key=lambda s: s.vintage_from or date.min)
         for a, b in zip(ordered, ordered[1:], strict=False):
             a_end = a.vintage_to or date.max
             b_start = b.vintage_from or date.min
             if b_start <= a_end:
                 raise ValueError(f"{sid}: segments {a.provider_key} and {b.provider_key} overlap")
-        object.__setattr__(self, "segments", tuple(ordered))
+        first = [s for s in self.segments if s.source_code == frs]
+        object.__setattr__(self, "segments", tuple(ordered + first))
 
 
 class Catalog:
@@ -125,8 +135,9 @@ class Catalog:
 
     def segment_for(self, series_id: str, vintage_day: date) -> Segment:
         """The provider segment serving ``series_id`` for vintages of ``vintage_day``."""
-        for s in self.entries[series_id].segments:
-            if s.covers(vintage_day):
+        e = self.entries[series_id]
+        for s in e.segments:
+            if s.source_code != e.first_release_source and s.covers(vintage_day):
                 return s
         raise KeyError(f"{series_id}: no provider segment covers vintage {vintage_day}")
 

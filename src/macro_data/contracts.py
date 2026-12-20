@@ -113,6 +113,10 @@ MACRO_SERIES = _contract(
         _opt("surprise_methods", doc="Comma list of surprise methods computed for the series."),
         _opt("revision_risk", allowed=REVISION_RISKS),
         _opt("history_source", doc="provider_archive when past values come from the provider."),
+        _opt(
+            "first_release_source",
+            doc="Source code serving first releases beside the revision source (spec §17 S5).",
+        ),
     ),
     ("source_code", "provider_key", "valid_date"),
 )
@@ -133,6 +137,18 @@ MACRO_OBSERVATIONS = _contract(
         _opt("vintage_label", doc="Provider's vintage label (2026-08, ROUTPUT65Q4, ...)."),
         _opt("curve_id"),
         _opt("tenor_months", pa.float64(), doc="Tenor in months; 1.5 for a 6-week bill."),
+        _opt(
+            "observed_at",
+            _TS,
+            doc="When a market value was measured (UST par: about 15:30 ET); null otherwise.",
+        ),
+        Column(
+            "initial_backfill",
+            pa.bool_(),
+            nullable=False,
+            doc="True for history carried by a series' first vintage long after its release "
+            "(spec §17 S2); first_release excludes it.",
+        ),
         _req(
             "fetch_id",
             doc="First macro_fetch_log fetch in which this value was seen (stable across reruns).",

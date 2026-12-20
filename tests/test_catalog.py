@@ -114,3 +114,19 @@ def test_generated_entries_added():
     cat = load_catalog(generated=[gen])
     assert cat.entries["us_fredmd_rpi"].transform_code == 5
     assert cat.provider_series("fredmd", "md:RPI").series_id == "us_fredmd_rpi"
+
+
+def test_first_release_source_may_overlap(tmp_path):
+    segs = [
+        SEG.format(code="eurostat", key="HICP", bounds=""),
+        SEG.format(code="eurostat_releases", key="hicp_flash", bounds=""),
+    ]
+    text = entry(sid="ea_hicp", segments=segs).replace(
+        'pit_tier = "A"', 'pit_tier = "B"\nfirst_release_source = "eurostat_releases"'
+    )
+    cat = load_catalog([write(tmp_path, text)])
+    e = cat.entries["ea_hicp"]
+    assert [s.source_code for s in e.segments] == ["eurostat", "eurostat_releases"]
+    assert cat.segment_for("ea_hicp", date(2026, 1, 1)).source_code == "eurostat"
+    with pytest.raises(ValueError, match="overlap"):
+        load_catalog([write(tmp_path, entry(sid="ea_hicp", segments=segs))])
