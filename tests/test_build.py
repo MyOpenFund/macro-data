@@ -474,3 +474,28 @@ def test_fast_release_previous_month_flagged_in_first_vintage(archive):
     )
     flags = {r["period"]: r["initial_backfill"] for r in build(archive).table.to_pylist()}
     assert flags == {"2008-08": True, "2008-09": False}
+
+
+def test_independent_documents_keep_a_late_earlier_release():
+    from macro_data.build import _union_first_seen, _Version
+
+    def v(day, value, fid):
+        return _Version(
+            "2026Q1",
+            date(2026, 1, 1),
+            "Q",
+            value,
+            "ok",
+            (day,),
+            fid,
+            utc(2026, 5, 1),
+            vintage_day=day,
+        )
+
+    t45 = {("gdp_flash:qoq", "2026Q1"): [v(date(2026, 5, 15), 0.3, "b")]}
+    t30 = {("gdp_flash:qoq", "2026Q1"): [v(date(2026, 4, 30), 0.2, "c")]}
+    findings = []
+    kept = _union_first_seen([t45, t30], findings, append_only=False)
+    assert [x.value for x in kept[("gdp_flash:qoq", "2026Q1")]] == [0.2, 0.3] and not findings
+    dropped = _union_first_seen([t45, t30], [], append_only=True)
+    assert [x.value for x in dropped[("gdp_flash:qoq", "2026Q1")]] == [0.3]

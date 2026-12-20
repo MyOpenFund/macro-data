@@ -199,7 +199,7 @@ def cmd_fetch(args, run_id: str) -> list[StepResult]:
     _check_source(args.source)
     archive = _archive()
     catalog = full_catalog(archive)
-    adapter = make_adapter(args.source, catalog)
+    adapter = make_adapter(args.source, catalog, archive)
     if args.source == "fredmd":
         index = fetch(adapter, [FetchRequest("index", ("index",))], archive, write=args.write)
         if index.status == "error" or not args.write:
@@ -260,9 +260,12 @@ def _rtdsm_files(catalog: Catalog) -> list[str]:
 
 
 def _years(args) -> tuple[str, ...]:
+    """``--keys`` years, else the current and the previous year: the 31 December point is
+    published after midnight UTC, and a late revision of last year is still captured."""
     if args.keys:
         return tuple(args.keys)
-    return (str(datetime.now(UTC).year),)
+    year = datetime.now(UTC).year
+    return (str(year - 1), str(year))
 
 
 # Default requests per source (``--keys`` narrows them where keys make sense).
@@ -281,9 +284,10 @@ DEFAULT_FETCH = {
         FetchRequest("release_dates", ("spf-release-dates",)),
         FetchRequest("spf", tuple(a.keys or ("medianlevel",))),
     ],
-    "bls_calendar": lambda a, c: [FetchRequest("calendar", ())],
-    "bea_calendar": lambda a, c: [FetchRequest("calendar", ())],
-    "eurostat_calendar": lambda a, c: [FetchRequest("calendar", ())],
+    # one key: the adapter fetches its calendar file(s); a request without keys fetches nothing
+    "bls_calendar": lambda a, c: [FetchRequest("calendar", ("all",))],
+    "bea_calendar": lambda a, c: [FetchRequest("calendar", ("all",))],
+    "eurostat_calendar": lambda a, c: [FetchRequest("calendar", ("all",))],
 }
 
 

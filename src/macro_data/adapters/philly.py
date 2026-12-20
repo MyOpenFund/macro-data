@@ -44,6 +44,9 @@ DATES_URL = (
     "survey-of-professional-forecasters/spf-release-dates.txt"
 )
 RATE_PER_MIN = 10
+# Catalogued SPF variables (catalog/surveys.toml) and horizons (h = 1 is the jump-off history).
+SPF_VARIABLES = ("RGDP", "CPI", "UNEMP", "CORECPI")
+SPF_HORIZONS = (2, 3, 4, 5, 6)
 _VINTAGE = re.compile(r"^[A-Z_]+?(\d{2})(?:Q([1-4])|M(\d{1,2}))$")
 _PERIOD = re.compile(r"^(\d{4}):(?:Q([1-4])|(\d{2}))$")
 _DATE_ROW = re.compile(
@@ -153,12 +156,16 @@ class PhillyAdapter:
         client: RateLimitedClient | None = None,
         *,
         release_dates: Mapping[str, date] | None = None,
+        variables: tuple[str, ...] = SPF_VARIABLES,
+        horizons: tuple[int, ...] = SPF_HORIZONS,
     ) -> None:
         if source_code not in ("philly_rtdsm", "philly_spf"):
             raise ValueError(f"unknown Philadelphia Fed source {source_code!r}")
         self.source_code = source_code
         self._client = client
         self.release_dates = dict(release_dates or {})
+        self.variables = variables
+        self.horizons = horizons
 
     def _http(self) -> RateLimitedClient:
         if self._client is None:
@@ -194,6 +201,8 @@ class PhillyAdapter:
             return self._spf(result)
         if result.kind == "release_dates":
             dates = parse_release_dates(result.payload)
+            # a fetch run reads the dates table before the workbooks: keep the newest table
+            self.release_dates = dict(dates)
             return pa.table(
                 {"round": list(dates), "release_day": pa.array(list(dates.values()), pa.date32())}
             )
@@ -206,7 +215,9 @@ class PhillyAdapter:
         header = next(rows, None)
         if not header or str(header[0]).strip().upper() != "DATE":
             raise ParseError(f"{result.request_key}: first header cell is not DATE")
-        vintages = [(str(h), rtdsm_vintage_day(str(h))) for h in header[1:] if h is not None]
+        if any(h is None for h in header[1:]):
+            raise ParseError(f"{result.request_key}: blank vintage column header")
+        vintages = [(str(h), rtdsm_vintage_day(str(h))) for h in header[1:]]
         var = re.sub(r"\d{2}(?:Q[1-4]|M\d{1,2})$", "", vintages[0][0]) if vintages else ""
         out = []
         for r in rows:
@@ -238,7 +249,10 @@ class PhillyAdapter:
             raise ParseError("SPF workbooks need the official release dates (none archived)")
         wb = _workbook(result.payload, result.request_key)
         out = []
-        for sheet in wb.sheetnames:
+        missing = [v for v in self.variables if v not in wb.sheetnames]
+        if missing:
+            raise ParseError(f"{result.request_key}: sheets {missing} not found: layout changed?")
+        for sheet in self.variables:  # other sheets have other layouts and are not catalogued
             ws = wb[sheet]
             rows = ws.iter_rows(values_only=True)
             header = [str(h) if h is not None else "" for h in (next(rows, None) or ())]
@@ -247,9 +261,11 @@ class PhillyAdapter:
             horizons = [
                 (i, int(h[len(sheet) :]))
                 for i, h in enumerate(header)
-                if h.startswith(sheet) and h[len(sheet) :].isdigit()
+                if h.startswith(sheet)
+                and h[len(sheet) :].isdigit()
+                and int(h[len(sheet) :]) in self.horizons
             ]
-            if not horizons:
+            if len(horizons) != len(self.horizons):
                 raise ParseError(f"{result.request_key}/{sheet}: no {sheet}1..{sheet}6 column")
             for r in rows:
                 if r[0] is None:

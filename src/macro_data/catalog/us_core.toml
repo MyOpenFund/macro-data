@@ -147,11 +147,11 @@ surprise_methods = ["nowcast", "survey", "naive"]
 [[series.segment]]
 source_code = "philly_rtdsm"
 provider_key = "ROUTPUT"
-vintage_to = 1991-12-31
+vintage_to = 1991-11-30
 [[series.segment]]
 source_code = "alfred"
 provider_key = "GDPC1"
-vintage_from = 1992-01-01
+vintage_from = 1991-12-01
 
 [[series]]
 series_id = "us_ip_index"

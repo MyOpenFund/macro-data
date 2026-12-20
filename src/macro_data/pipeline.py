@@ -76,6 +76,8 @@ DEGRADING = frozenset(
         "superseded_bad_payload",
         "calendar_time_refused",
         "duplicate_vintage_member",
+        "unreadable_release",
+        "calendar_no_mapped_event",
     }
 )
 
@@ -195,8 +197,12 @@ def calendar_from_archive(
     calendar that does not parse is left out here (its own build reports it)."""
     from macro_data.adapters.calendars import CalendarAdapter
 
-    out: dict[tuple[str, date], datetime] = {}
-    for kind, code in (("bls", "bls_calendar"), ("bea", "bea_calendar")):
+    out: dict[tuple[str, date], tuple[datetime, str]] = {}
+    for kind, code in (
+        ("bls", "bls_calendar"),
+        ("bea", "bea_calendar"),
+        ("eurostat", "eurostat_calendar"),
+    ):
         try:
             res = build_releases(
                 archive,

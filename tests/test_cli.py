@@ -54,3 +54,17 @@ def test_every_source_has_a_dry_run(monkeypatch, tmp_path, capsys):
         assert main(["fetch", "--source", source]) == 0, source
         assert main(["build", "--source", source]) == 0, source
     assert not (tmp_path / "landing").exists()
+
+
+def test_fetch_defaults_reach_the_provider():
+    import argparse
+
+    from macro_data.catalog import load_catalog
+    from macro_data.cli import DEFAULT_FETCH, _years
+
+    cat = load_catalog()
+    args = argparse.Namespace(keys=None)
+    for source in ("bls_calendar", "bea_calendar", "eurostat_calendar", "ecb", "philly_spf"):
+        assert all(r.keys for r in DEFAULT_FETCH[source](args, cat)), source
+    years = _years(args)
+    assert len(years) == 2 and int(years[1]) == int(years[0]) + 1

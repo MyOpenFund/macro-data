@@ -122,7 +122,15 @@ def test_future_release_known_at_is_fetch_time(archive):
         later["released_at"] == utc(2026, 12, 10, 13, 30)
         and later["known_at"] == later["released_at"]
     )
-    assert calendar_times(t) == {("bls.cpi", date(2026, 12, 10)): utc(2026, 12, 10, 13, 30)}
+    expected = (utc(2026, 12, 10, 13, 30), "release_calendar")
+    assert calendar_times(t) == {("bls.cpi", date(2026, 12, 10)): expected}
+
+
+def test_calendar_captured_after_the_event_never_dates_it(archive):
+    # only schedules captured before the release feed observation dating: a late capture
+    # cannot change rows built before it (rerun stability)
+    put(archive, cal(ev("20261210", "083000")), utc(2026, 12, 11))
+    assert calendar_times(build(archive)) == {}
 
 
 def test_release_moved_new_row(archive):

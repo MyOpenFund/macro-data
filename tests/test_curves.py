@@ -97,3 +97,11 @@ def test_new_year_file_does_not_withdraw_last_year(archive):
     assert all(r["status"] == "ok" for r in rows)
     assert [str(r["valid_date"]) for r in rows] == ["2025-12-31", "2026-01-02"]
     assert rows[1]["pit_tier"] == "B" and rows[1]["known_at"] == utc(2026, 1, 2, 23, 0)
+
+
+def test_multi_year_backfill_is_tier_c(archive):
+    # Two year files fetched seconds apart (a backfill): both are latest-only history
+    put(archive, feed(entry("1990-01-02", "7.94")), utc(2026, 12, 20, 10), year="1990")
+    put(archive, feed(entry("2025-01-02", "4.57")), utc(2026, 12, 20, 10, 0, 5))
+    rows = ten(build(archive))
+    assert [(r["pit_tier"], r["known_at_basis"]) for r in rows] == [("C", "backfill_fetch")] * 2

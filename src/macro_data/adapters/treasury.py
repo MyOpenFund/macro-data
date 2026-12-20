@@ -144,6 +144,6 @@ class TreasuryAdapter:
                         "observed_at": observed,
                     }
                 )
-        if not rows and b"<entry>" in result.payload:
+        if not rows and root.find("a:entry", _NS) is not None:
             raise ParseError(f"{result.request_key}: entries but no value: layout changed?")
         return pa.Table.from_pylist(rows, schema=RAW_OBS_SCHEMA)

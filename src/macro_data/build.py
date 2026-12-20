@@ -42,7 +42,7 @@ from open_data_store.contracts.rules import conform
 
 from macro_data.adapters.base import Adapter, ParseError
 from macro_data.archive import FetchResult, RawArchive
-from macro_data.catalog import Catalog
+from macro_data.catalog import Catalog, CatalogEntry
 from macro_data.contracts import MACRO_OBSERVATIONS, MACRO_SERIES
 from macro_data.sources import source_info
 from macro_data.timing import (
@@ -77,6 +77,10 @@ RTD_TZ = "Europe/Berlin"
 DEFAULT_KINDS = ("observations",)
 # Sources whose versions carry their own vintage day; one fetch per provider series.
 VINTAGE_DATED = frozenset({"alfred", "ecb_rtd", "philly_rtdsm", "philly_spf", "eurostat_releases"})
+# Sources whose fetches are independent dated documents (one release each), not full histories:
+# no append-only horizon (a release archived late is still its own first print) and no dedup of
+# an unchanged value (each release is its own row), so a late document only adds rows.
+INDEPENDENT_DOCUMENTS = frozenset({"eurostat_releases"})
 # Sources whose archive request key is the provider key (one fetch per provider series).
 REQUEST_IS_KEY = frozenset({"alfred", "ecb_rtd"})
 MATCH_WINDOW_DAYS = 10
@@ -171,10 +175,11 @@ def _time_of(
                 )
             )
         if cal_day >= day:
+            cal_time, cal_basis = calendar[(release_id, cal_day)]
+            if cal_basis != "release_calendar":  # a date-only calendar: its day, the rule's time
+                return release_known_at(provider, release, cal_day, rules)
             try:
-                return release_known_at(
-                    provider, release, cal_day, rules, calendar_time=calendar[(release_id, cal_day)]
-                )
+                return release_known_at(provider, release, cal_day, rules, calendar_time=cal_time)
             except ValueError as exc:  # a date-only or inconsistent calendar entry
                 findings.append(Finding("calendar_time_refused", key, str(exc)))
                 return release_known_at(provider, release, max(day, cal_day), rules)
@@ -229,7 +234,9 @@ def _alfred_versions(
 
 
 def _union_first_seen(
-    per_fetch: list[dict[tuple[str, str], list[_Version]]], findings: list[Finding]
+    per_fetch: list[dict[tuple[str, str], list[_Version]]],
+    findings: list[Finding],
+    append_only: bool = True,
 ) -> dict[tuple[str, str], list[_Version]]:
     """Merge the versions of every fetch, append-only: a version keeps the first fetch that saw
     it, and a later fetch only adds versions after the last vintage day already seen for the
@@ -242,7 +249,7 @@ def _union_first_seen(
             for v in vs:
                 have = merged[k].get(v.order)
                 if have is None:
-                    if k in horizon and v.order <= horizon[k]:
+                    if append_only and k in horizon and v.order <= horizon[k]:
                         findings.append(
                             Finding(
                                 "provider_history_changed",
@@ -385,7 +392,11 @@ def build_observations(
 ) -> BuildResult:
     """Rows of ``macro_observations`` for one source, from everything archived for it."""
     now = (now or datetime.now(UTC)).astimezone(UTC)
-    calendar = dict(release_calendar or {})
+    # values: a datetime (an official calendar time) or (time, basis) from calendar_times
+    calendar = {
+        k: v if isinstance(v, tuple) else (v, "release_calendar")
+        for k, v in (release_calendar or {}).items()
+    }
     calendar_days: dict[str, list[date]] = defaultdict(list)
     for rid, day in sorted(calendar):
         calendar_days[rid].append(day)
@@ -434,12 +445,17 @@ def build_observations(
                 findings.append(Finding("incomplete_fetch", key, fid))
         elif superseded:
             findings.append(Finding("superseded_bad_payload", key, f"{fid}: {problem}"))
+        elif source_code in INDEPENDENT_DOCUMENTS:
+            # one release document among many, chosen by a guessed type: report, do not block
+            findings.append(Finding("unreadable_release", key, f"{fid}: {problem}"))
         else:
             raise problem
 
     if source_code in VINTAGE_DATED:
         versions = _union_first_seen(
-            [_alfred_versions(fid, pages, t, source_code) for fid, pages, t in parsed], findings
+            [_alfred_versions(fid, pages, t, source_code) for fid, pages, t in parsed],
+            findings,
+            append_only=source_code not in INDEPENDENT_DOCUMENTS,
         )
     else:
         scope_of = getattr(adapter, "snapshot_scope", lambda r: r.request_key)
@@ -476,7 +492,7 @@ def build_observations(
         last_state = None
         for v in vs:
             state = (v.value, v.status)
-            if state == last_state:
+            if state == last_state and source_code not in INDEPENDENT_DOCUMENTS:
                 continue
             # a capture source (no vintages of its own) is tier B whatever the entry's other
             # segments are; vintage sources and FRED-MD files keep the entry's tier
@@ -509,7 +525,10 @@ def build_observations(
                 since is None
                 and tier == "B"
                 and last_state is None
-                and v.fetched_at == first_capture.get(key)
+                and (
+                    v.fetched_at == first_capture.get(key)
+                    or _published_before(entry, v, rules, first_capture.get(key))
+                )
             ):
                 # tier-C prefix (spec §6.2): history first seen in the provider series' first
                 # capture (or dated before an explicit tier_b_since) is latest-only backfill
@@ -583,6 +602,17 @@ def build_observations(
     return BuildResult(table, findings)
 
 
+def _published_before(
+    entry: CatalogEntry, v: _Version, rules: Sequence[ReleaseRule], first: datetime | None
+) -> bool:
+    """A curve point published (by its rule) before the provider series' first capture is
+    backfill even when it arrives in a later file (a multi-year Treasury backfill)."""
+    if first is None or entry.curve_id is None or entry.release_id is None:
+        return False
+    provider, release = entry.release_id.split(".", 1)
+    return release_known_at(provider, release, v.period_start, rules).at <= first
+
+
 def _observation_rule_time(
     release_id: str | None, v: _Version, rules: Sequence[ReleaseRule]
 ) -> KnownAt | None:
@@ -639,9 +669,9 @@ def _capture_time(
     days = calendar_days.get(release_id, [])
     hi = bisect.bisect_right(days, upto.date())
     for day in reversed(days[:hi]):
-        t = calendar[(release_id, day)]
+        t, basis = calendar[(release_id, day)]
         if t <= upto and (after is None or t > after):
-            return KnownAt(t, "published", "release_calendar")
+            return KnownAt(t, "published", basis)
         if after is not None and t <= after:
             break
     return None
@@ -704,6 +734,7 @@ def build_catalog_rows(
 
 
 CALENDAR_SOURCES = ("bls_calendar", "bea_calendar", "eurostat_calendar")
+DATE_ONLY_CALENDARS = frozenset({"eurostat_calendar"})
 UNSTATED_PERIOD = "unstated"
 
 
@@ -736,6 +767,7 @@ def build_releases(
     for e in catalog.entries.values():
         if e.release_id:
             series_of[e.release_id].append(e.series_id)
+    findings: list[Finding] = []
     last_state: dict[tuple, tuple[datetime, bool]] = {}
     last_fetch: dict[tuple, datetime] = {}
     rows = []
@@ -744,6 +776,11 @@ def build_releases(
     )
     for _ref, r in captures:
         table = adapter.parse(r)  # ParseError propagates: the run fails
+        if table.num_rows == 0:
+            # events but none of our releases: a title change would silently stop the calendar
+            findings.append(
+                Finding("calendar_no_mapped_event", r.request_key, r.fetched_at.isoformat())
+            )
         for ev in table.to_pylist():
             provider, release = ev["release_id"].split(".", 1)
             if ev["scheduled_at"] is not None:
@@ -791,14 +828,24 @@ def build_releases(
     table = pa.Table.from_pylist(rows, schema=MACRO_RELEASES.schema)
     if table.num_rows:
         table = conform(MACRO_RELEASES, table, now=now)
-    return BuildResult(table, [])
+    return BuildResult(table, findings)
 
 
-def calendar_times(releases: pa.Table) -> dict[tuple[str, date], datetime]:
-    """``{(release_id, day): time}`` for ``build_observations``: the calendar time of every
-    release whose calendar states one (date-only calendars add nothing over the rules)."""
-    out: dict[tuple[str, date], datetime] = {}
-    for r in releases.to_pylist():
-        if r["known_at_basis"] == "release_calendar" and r["released_at"] is not None:
-            out[(r["release_id"], r["valid_date"])] = r["released_at"]
+def calendar_times(releases: pa.Table) -> dict[tuple[str, date], tuple[datetime, str]]:
+    """``{(release_id, day): (time, basis)}`` for ``build_observations``, from **schedules
+    captured before the event only** (the last such capture wins). A calendar captured after a
+    release never changes how that release dates observations already built, so reruns stay
+    identical whatever day calendars are captured. ``basis`` is ``release_calendar`` when the
+    calendar states the time, ``release_rule`` for a date-only calendar (Eurostat)."""
+    out: dict[tuple[str, date], tuple[datetime, str]] = {}
+    rows = sorted(releases.to_pylist(), key=lambda r: r["known_at"])
+    for r in rows:
+        if r["released_at"] is None and r["scheduled_at"] is not None:
+            if r["known_at"] < r["scheduled_at"]:
+                basis = (
+                    "release_rule"
+                    if r["source_code"] in DATE_ONLY_CALENDARS
+                    else ("release_calendar")
+                )
+                out[(r["release_id"], r["valid_date"])] = (r["scheduled_at"], basis)
     return out
