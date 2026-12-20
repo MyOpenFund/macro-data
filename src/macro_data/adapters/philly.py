@@ -46,7 +46,7 @@ DATES_URL = (
 RATE_PER_MIN = 10
 # Catalogued SPF variables (catalog/surveys.toml) and horizons (h = 1 is the jump-off history).
 SPF_VARIABLES = ("RGDP", "CPI", "UNEMP", "CORECPI")
-SPF_HORIZONS = (2, 3, 4, 5, 6)
+SPF_HORIZONS = (1, 2, 3, 4, 5, 6)  # 1 = the jump-off quarter, used for survey growth
 _VINTAGE = re.compile(r"^[A-Z_]+?(\d{2})(?:Q([1-4])|M(\d{1,2}))$")
 _PERIOD = re.compile(r"^(\d{4}):(?:Q([1-4])|(\d{2}))$")
 _DATE_ROW = re.compile(

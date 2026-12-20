@@ -1,0 +1,310 @@
+"""Macro surprises (spec §9, §17 S3–S4; plan Task 18).
+
+``surprise = actual − expected``, one row per series, reference period and method
+(``macro_surprises``):
+
+- **actual** = the first release of the period, on the series' headline transform computed
+  **inside that release's vintage** (both levels as published at the release, spec §17 S3);
+  ``released_at`` = the first print's ``known_at``.
+- **expected**, always known strictly before ``released_at`` (asserted for every row):
+  - ``naive``: AR(p), p ≤ ``max_p`` by BIC, fitted on the transformed series of the vintage
+    known just before the release, over a ``window_years`` window; one-step forecast. Skipped
+    when that vintage does not end at the period before (finding ``naive_gap``).
+  - ``nowcast``: the last nowcast of the target period known before the release (Cleveland Fed
+    for CPI/PCE m/m, GDPNow for US GDP q/q SAAR; ``NOWCAST_FOR``).
+  - ``survey``: quarterly releases only: the latest Philadelphia Fed SPF round published before
+    the release, growth from its own h1 (jump-off) and h2 (current quarter) levels (US GDP).
+- ``surprise_std`` = surprise / std of the method's past surprises released before, null under
+  ``min_history``.
+- ``known_at`` = the latest of its inputs' ``known_at`` (spec §17 S4), equal to ``released_at``
+  in the normal case. ``method_version`` and ``params_json`` record the parameterisation: a new
+  parameterisation is a new version, old rows stay.
+
+Reads go through open-data-store only (``Store.read_asof``, via ``macro_data.read``). All vintages
+of a series are read once and filtered in memory by ``known_at`` (same rule as
+``read.series_asof``). Compute surprises after any backfill: a backfill that adds rows known
+before an already computed release would change that row's inputs.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime, timedelta
+from statistics import stdev
+from typing import Any
+
+import numpy as np
+import pyarrow as pa
+from open_data_store.contracts.rules import conform
+
+from macro_data import RULE_VERSION
+from macro_data import read as rd
+from macro_data.build import Finding
+from macro_data.catalog import Catalog
+from macro_data.contracts import MACRO_SURPRISES
+from macro_data.models.ar import fit_ar, forecast_one
+
+__all__ = [
+    "NAIVE_V1",
+    "NOWCAST_FOR",
+    "NOWCAST_V1",
+    "SURVEY_FOR",
+    "SURVEY_V1",
+    "MethodSpec",
+    "SurpriseResult",
+    "compute_surprises",
+    "transform",
+]
+
+EPSILON = timedelta(microseconds=1)
+
+
+@dataclass(frozen=True)
+class MethodSpec:
+    method: str
+    version: int
+    params: Mapping[str, Any] = field(default_factory=dict)
+
+
+NAIVE_V1 = MethodSpec("naive", 1, {"max_p": 4, "window_years": 10})
+NOWCAST_V1 = MethodSpec("nowcast", 1, {})
+SURVEY_V1 = MethodSpec("survey", 1, {"granularity": "quarterly"})
+
+# Expectation sources per series (documented parameters; units match the headline transform).
+NOWCAST_FOR = {
+    "us_cpi_sa_index": ("us_nowcast_cpi_mom", "cleveland_nowcast"),
+    "us_cpi_core_sa_index": ("us_nowcast_core_cpi_mom", "cleveland_nowcast"),
+    "us_pce_price_index": ("us_nowcast_pce_mom", "cleveland_nowcast"),
+    "us_pce_core_price_index": ("us_nowcast_core_pce_mom", "cleveland_nowcast"),
+    "us_gdp_real": ("us_gdpnow", "gdpnow"),
+}
+SURVEY_FOR = {"us_gdp_real": ("us_spf_rgdp_h2", "us_spf_rgdp_h1", "philly_spf")}
+FIRST_ROUND = {"bea.gdp": "advance", "eurostat.gdp": "preliminary_flash", "eurostat.hicp": "flash"}
+
+
+@dataclass
+class SurpriseResult:
+    table: pa.Table
+    findings: list[Finding] = field(default_factory=list)
+
+
+def _step(d: date, months: int) -> date:
+    m = d.month - 1 - months
+    return date(d.year + m // 12, m % 12 + 1, 1)
+
+
+def _lag(frequency: str, kind: str) -> int:
+    if kind == "yoy":
+        return {"M": 12, "Q": 4}.get(frequency, 1)
+    return 1
+
+
+def transform(levels: Mapping[date, float], start: date, kind: str, frequency: str) -> float | None:
+    """Headline transform of the period starting ``start`` from levels of ONE vintage."""
+    if kind == "level":
+        return levels.get(start)
+    months = {"M": 1, "Q": 3}.get(frequency)
+    if months is None:
+        return None
+    prev = _step(start, months * _lag(frequency, kind))
+    a, b = levels.get(start), levels.get(prev)
+    if a is None or b is None:
+        return None
+    if kind == "diff":
+        return a - b
+    if b == 0:
+        return None
+    if kind in ("mom_pct", "qoq_pct", "yoy"):
+        return (a / b - 1.0) * 100.0
+    if kind == "qoq_saar":
+        return ((a / b) ** 4 - 1.0) * 100.0
+    return None
+
+
+class _Vintages:
+    """Every version of a series (latest catalogue, rule version), filtered in memory."""
+
+    def __init__(self, store, series_id: str):
+        self.segs = [s for s in rd._segments(store, series_id) if not s["first_release_only"]]
+        now = datetime.now(UTC)
+        self.rows = {id(s): rd._versions(store, s, now) for s in self.segs}
+
+    def asof(self, t: datetime) -> dict[date, dict]:
+        covering = [s for s in self.segs if rd._covers(s, rd._local_day(s["source_code"], t))]
+        if not covering:
+            return {}
+        rows = [
+            r for r in self.rows[id(covering[0])] if r["known_at"] <= t and r["pit_tier"] != "C"
+        ]
+        latest = rd._latest(rows)
+        return {d: r for d, r in latest.items() if r["status"] != "withdrawn"}
+
+
+def _rows_by_label(store, series_id: str) -> list[dict]:
+    v = _Vintages(store, series_id)
+    return [r for rows in v.rows.values() for r in rows if r["pit_tier"] != "C"]
+
+
+def compute_surprises(
+    store,
+    catalog: Catalog,
+    *,
+    series_ids: Sequence[str] | None = None,
+    methods: Sequence[MethodSpec] = (NAIVE_V1, NOWCAST_V1, SURVEY_V1),
+    since: date | None = None,
+    rule_version: int = RULE_VERSION,
+    min_history: int = 24,
+) -> SurpriseResult:
+    """Surprise rows for the catalogued series (``surprise_methods``) released on or after
+    ``since`` (all when None); ``surprise_std`` always uses the full past."""
+    findings: list[Finding] = []
+    out: list[dict] = []
+    ids = series_ids or [sid for sid, e in catalog.entries.items() if e.surprise_methods]
+    for sid in ids:
+        entry = catalog.entries[sid]
+        kind = entry.headline_transform or "level"
+        wanted = [m for m in methods if m.method in entry.surprise_methods]
+        if not wanted:
+            continue
+        firsts = rd.first_release(store, sid).to_pylist()
+        if not firsts:
+            continue
+        vint = _Vintages(store, sid)
+        nowcasts = (
+            _Vintages(store, NOWCAST_FOR[sid][0])
+            if any(m.method == "nowcast" for m in wanted) and sid in NOWCAST_FOR
+            else None
+        )
+        survey = (
+            (_rows_by_label(store, SURVEY_FOR[sid][0]), _rows_by_label(store, SURVEY_FOR[sid][1]))
+            if any(m.method == "survey" for m in wanted) and sid in SURVEY_FOR
+            else None
+        )
+        history: dict[tuple[str, int], list[tuple[datetime, float]]] = {}
+        for first in sorted(firsts, key=lambda r: r["known_at"]):
+            released = first["known_at"]
+            start = first["period_start"]
+            at_release = vint.asof(released)
+            levels = {d: r["value"] for d, r in at_release.items()}
+            levels[start] = first["value"]  # the first print, from its own source
+            actual = transform(levels, start, kind, entry.frequency)
+            if actual is None:
+                findings.append(Finding("actual_unavailable", sid, first["period"]))
+                continue
+            prev_start = _step(start, {"M": 1, "Q": 3}.get(entry.frequency, 1))
+            inputs_known = [released]
+            if kind != "level" and prev_start in at_release:
+                inputs_known.append(at_release[prev_start]["known_at"])
+            for spec in wanted:
+                exp = _expected(
+                    spec, sid, entry, start, released, kind, vint, nowcasts, survey, findings
+                )
+                if exp is None:
+                    continue
+                expected, exp_known, exp_source = exp
+                if not exp_known < released:
+                    raise ValueError(
+                        f"{sid} {first['period']} {spec.method}: expectation known "
+                        f"{exp_known} is not before the release {released}"
+                    )
+                surprise = actual - expected
+                key = (spec.method, spec.version)
+                past = [s for r, s in history.get(key, []) if r < released]
+                std = None
+                if len(past) >= min_history:
+                    sd = stdev(past)
+                    std = surprise / sd if sd > 0 else None
+                history.setdefault(key, []).append((released, surprise))
+                if since is not None and released.date() < since:
+                    continue
+                known = max([*inputs_known, exp_known])
+                out.append(
+                    {
+                        "valid_date": start,
+                        "known_at": known,
+                        "known_at_kind": (
+                            "collected"
+                            if first["known_at_basis"] in ("fetch_time", "backfill_fetch")
+                            else "published"
+                        ),
+                        "known_at_basis": first["known_at_basis"],
+                        "rule_version": rule_version,
+                        "source_code": "macro_data",
+                        "source_doc_id": None,
+                        "series_id": sid,
+                        "reference_period": first["period"],
+                        "round": FIRST_ROUND.get(entry.release_id or "", "single"),
+                        "release_id": entry.release_id or "unknown",
+                        "released_at": released,
+                        "actual": actual,
+                        "expected": expected,
+                        "surprise": surprise,
+                        "surprise_std": std,
+                        "method": spec.method,
+                        "method_version": spec.version,
+                        "expectation_source": exp_source,
+                        "expectation_known_at": exp_known,
+                        "params_json": json.dumps(dict(spec.params), sort_keys=True),
+                    }
+                )
+    out.sort(key=lambda r: (r["series_id"], r["valid_date"], r["method"], r["method_version"]))
+    table = pa.Table.from_pylist(out, schema=MACRO_SURPRISES.schema)
+    if table.num_rows:
+        table = conform(MACRO_SURPRISES, table)
+    return SurpriseResult(table, findings)
+
+
+def _expected(spec, sid, entry, start, released, kind, vint, nowcasts, survey, findings):
+    before = released - EPSILON
+    if spec.method == "naive":
+        return _naive(spec, sid, entry, start, before, kind, vint, findings)
+    if spec.method == "nowcast" and nowcasts is not None:
+        row = nowcasts.asof(before).get(start)
+        if row is None:
+            return None
+        return row["value"], row["known_at"], NOWCAST_FOR[sid][1]
+    if spec.method == "survey" and survey is not None:
+        if entry.frequency != "Q":
+            return None  # survey surprises on quarterly releases only (spec §9)
+        h2_rows, h1_rows = survey
+        cands = [r for r in h2_rows if r["valid_date"] == start and r["known_at"] <= before]
+        if not cands:
+            return None
+        h2 = max(cands, key=lambda r: r["known_at"])
+        h1 = next((r for r in h1_rows if r["vintage_label"] == h2["vintage_label"]), None)
+        if h1 is None or not h1["value"]:
+            findings.append(Finding("survey_jumpoff_missing", sid, h2["vintage_label"] or ""))
+            return None
+        levels = {_step(start, 3): h1["value"], start: h2["value"]}
+        expected = transform(levels, start, kind, "Q")
+        if expected is None:
+            return None
+        return expected, max(h2["known_at"], h1["known_at"]), SURVEY_FOR[sid][2]
+    return None
+
+
+def _naive(spec, sid, entry, start, before, kind, vint, findings):
+    vintage = vint.asof(before)
+    if not vintage:
+        return None
+    months = {"M": 1, "Q": 3}.get(entry.frequency)
+    if months is None:
+        return None
+    floor = _step(start, 12 * int(spec.params["window_years"]))
+    levels = {d: r["value"] for d, r in vintage.items()}
+    periods = sorted(d for d in levels if floor <= d < start)
+    if not periods or periods[-1] != _step(start, months):
+        findings.append(Finding("naive_gap", sid, start.isoformat()))
+        return None
+    ys = [transform(levels, d, kind, entry.frequency) for d in periods]
+    ys = [y for y in ys if y is not None and math.isfinite(y)]
+    max_p = int(spec.params["max_p"])
+    if len(ys) < max_p + 3:
+        return None
+    y = np.array(ys)
+    fit = fit_ar(y, max_p=max_p)
+    known = max(vintage[d]["known_at"] for d in periods)
+    return forecast_one(fit, y), known, "ar_bic"

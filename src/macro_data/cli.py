@@ -397,6 +397,38 @@ def cmd_verify(args, run_id: str) -> list[StepResult]:
         return [res, verify(res.tables[MACRO_OBSERVATIONS.name], store, source_code=args.source)]
 
 
+def cmd_surprises(args, run_id: str) -> list[StepResult]:
+    """Surprises from the store's published data; a landing batch with ``--write``."""
+    from datetime import date as _date
+
+    from open_data_store.config import StoreConfig
+    from open_data_store.reader import Store
+
+    from macro_data.contracts import MACRO_SURPRISES
+    from macro_data.surprises import compute_surprises
+
+    try:
+        cfg = StoreConfig.from_env()
+    except RuntimeError as exc:
+        raise UsageError(str(exc)) from exc
+    since = _date.fromisoformat(args.since) if args.since else None
+    res = StepResult("surprises")
+    with Store.open(cfg) as store:
+        out = compute_surprises(store, full_catalog(_archive()), since=since)
+    res.findings.extend(out.findings)
+    res.counts = {"surprises": out.table.num_rows}
+    if not out.table.num_rows:
+        return [res]
+    pub = publish(
+        {MACRO_SURPRISES: out.table},
+        landing=_landing(),
+        run_id=run_id,
+        write=args.write,
+        published_sources=_published_sources(),
+    )
+    return [res, pub]
+
+
 def cmd_report(args, run_id: str) -> list[StepResult]:
     return [_build(args)]
 
@@ -428,6 +460,11 @@ def parser() -> argparse.ArgumentParser:
         if name == "fetch":
             sp.add_argument("--kind", choices=("observations", "meta", "release_dates"))
         sp.set_defaults(func=func, name=name)
+
+    sur = sub.add_parser("surprises", help="compute macro surprises from the store")
+    sur.add_argument("--since", help="only releases on or after this date (YYYY-MM-DD)")
+    sur.add_argument("--write", action="store_true")
+    sur.set_defaults(func=cmd_surprises, name="surprises")
 
     pub = sub.add_parser("publish", help="run the open-data-store publisher on macro tables")
     pub.add_argument("--write", action="store_true")

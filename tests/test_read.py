@@ -209,8 +209,7 @@ def test_catalog_and_releases(tmp_path):
         c = read.catalog(store, series_id="us_gdp_real").to_pylist()
         assert [r["provider_key"] for r in c] == ["GDPC1"]
         assert read.releases(store, date(2008, 1, 1), date(2009, 1, 1)).num_rows == 0
-        with pytest.raises(NotImplementedError):
-            read.surprises(store, method="naive", as_of=utc(2009, 1, 1))
+        assert read.surprises(store, method="naive", as_of=utc(2009, 1, 1)).num_rows == 0
 
 
 def _store_with_syncs(tmp_path, name, rows, syncs):
