@@ -667,3 +667,104 @@ def build_catalog_rows(
             )
     rows.sort(key=lambda r: (r["source_code"], r["provider_key"]))
     return conform(MACRO_SERIES, pa.Table.from_pylist(rows, schema=MACRO_SERIES.schema))
+
+
+CALENDAR_SOURCES = ("bls_calendar", "bea_calendar", "eurostat_calendar")
+UNSTATED_PERIOD = "unstated"
+
+
+def build_releases(
+    archive: RawArchive,
+    catalog: Catalog,
+    rules: Sequence[ReleaseRule],
+    adapters: Mapping[str, Adapter],
+    *,
+    source_code: str,
+    rule_version: int,
+    now: datetime | None = None,
+) -> BuildResult:
+    """Rows of ``macro_releases`` from archived calendar captures (plan Task 16).
+
+    One fact per scheduled event, keyed by ``(source_code, release_id, valid_date, round)`` with
+    ``valid_date`` = the scheduled day (calendars often do not state the reference period; it is
+    in ``reference_period`` when they do, else ``unstated``). A capture before the event gives a
+    row known at the capture (``collected``, ``fetch_time``), ``released_at`` null and
+    ``scheduled_at`` set: nobody reads a scheduled release as released. A capture after it gives
+    the row with ``released_at`` (known at that time: ``release_calendar`` when the calendar
+    states the time, else the release rule). A moved event is a new day, so a new row; a changed
+    time is a new version of the same row. Only changes are emitted.
+    """
+    from macro_data.contracts import MACRO_RELEASES
+
+    now = (now or datetime.now(UTC)).astimezone(UTC)
+    adapter = adapters[source_code]
+    series_of: dict[str, list[str]] = defaultdict(list)
+    for e in catalog.entries.values():
+        if e.release_id:
+            series_of[e.release_id].append(e.series_id)
+    last_state: dict[tuple, tuple[datetime, bool]] = {}
+    last_fetch: dict[tuple, datetime] = {}
+    rows = []
+    captures = sorted(
+        archive.iter(source_code, kind="calendar"), key=lambda x: (x[1].fetched_at, x[0])
+    )
+    for _ref, r in captures:
+        table = adapter.parse(r)  # ParseError propagates: the run fails
+        for ev in table.to_pylist():
+            provider, release = ev["release_id"].split(".", 1)
+            if ev["scheduled_at"] is not None:
+                when = KnownAt(ev["scheduled_at"], "published", "release_calendar")
+            else:
+                when = release_known_at(provider, release, ev["scheduled_day"], rules)
+            key = (ev["release_id"], ev["scheduled_day"], ev["round"])
+            released = when.at <= r.fetched_at
+            state = (when.at, released)
+            prev = last_state.get(key)
+            prev_fetch = last_fetch.get(key)
+            last_fetch[key] = r.fetched_at
+            if prev == state:
+                continue
+            last_state[key] = state
+            if released:
+                known = when
+                # a time stated after an earlier capture saw the event (rescheduled earlier):
+                # never date it before that capture
+                if prev_fetch is not None and known.at <= prev_fetch:
+                    known = KnownAt(r.fetched_at, "collected", "fetch_time")
+            else:
+                known = KnownAt(r.fetched_at, "collected", "fetch_time")
+            if known.at > now:
+                continue
+            rows.append(
+                {
+                    "valid_date": ev["scheduled_day"],
+                    "known_at": known.at,
+                    "known_at_kind": known.kind,
+                    "known_at_basis": known.basis,
+                    "rule_version": rule_version,
+                    "source_code": source_code,
+                    "source_doc_id": None,
+                    "release_id": ev["release_id"],
+                    "release_name": ev["release_name"],
+                    "reference_period": ev["reference_period"] or UNSTATED_PERIOD,
+                    "round": ev["round"],
+                    "scheduled_at": when.at,
+                    "released_at": when.at if released else None,
+                    "series_ids": ",".join(sorted(series_of.get(ev["release_id"], []))) or None,
+                }
+            )
+    rows.sort(key=lambda x: (x["release_id"], x["valid_date"], x["round"], x["known_at"]))
+    table = pa.Table.from_pylist(rows, schema=MACRO_RELEASES.schema)
+    if table.num_rows:
+        table = conform(MACRO_RELEASES, table, now=now)
+    return BuildResult(table, [])
+
+
+def calendar_times(releases: pa.Table) -> dict[tuple[str, date], datetime]:
+    """``{(release_id, day): time}`` for ``build_observations``: the calendar time of every
+    release whose calendar states one (date-only calendars add nothing over the rules)."""
+    out: dict[tuple[str, date], datetime] = {}
+    for r in releases.to_pylist():
+        if r["known_at_basis"] == "release_calendar" and r["released_at"] is not None:
+            out[(r["release_id"], r["valid_date"])] = r["released_at"]
+    return out

@@ -82,7 +82,7 @@ source_url = "https://www.philadelphiafed.org/surveys-and-data/regional-economic
 
 [[rule]]
 provider = "eurostat"
-release = "euro_indicators"
+release = "*"  # every euro indicator release
 local_time = "11:00"
 tz = "Europe/Luxembourg"
 effective_from = 2010-01-01

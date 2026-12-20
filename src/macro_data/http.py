@@ -59,6 +59,7 @@ class RateLimitedClient:
         clock: Callable[[], float] = _time.monotonic,
         sleep: Callable[[float], None] = _time.sleep,
         wall: Callable[[], float] = _time.time,
+        user_agent: str | None = None,
     ) -> None:
         if rate_per_min <= 0:
             raise ValueError("rate_per_min must be positive")
@@ -68,7 +69,8 @@ class RateLimitedClient:
         self._next = None
         self._http = httpx.Client(
             transport=transport,
-            headers={"User-Agent": USER_AGENT},
+            # a provider that asks scripted clients for a contact (BLS) gets the operator's one
+            headers={"User-Agent": user_agent or USER_AGENT},
             timeout=TIMEOUT_S,
             follow_redirects=True,
         )
@@ -113,6 +115,12 @@ class RateLimitedClient:
 
 
 def client(
-    source_code: str, *, rate_per_min: int, transport: httpx.BaseTransport | None = None
+    source_code: str,
+    *,
+    rate_per_min: int,
+    transport: httpx.BaseTransport | None = None,
+    user_agent: str | None = None,
 ) -> RateLimitedClient:
-    return RateLimitedClient(source_code, rate_per_min=rate_per_min, transport=transport)
+    return RateLimitedClient(
+        source_code, rate_per_min=rate_per_min, transport=transport, user_agent=user_agent
+    )
