@@ -5,11 +5,11 @@ import pytest
 from macro_data.cli import main
 
 
-def test_usage_error_exit_2(monkeypatch, tmp_path, capsys):
+def test_usage_error_exit_codes(monkeypatch, tmp_path, capsys):
     monkeypatch.delenv("MACRO_DATA_ARCHIVE", raising=False)
-    assert main(["build", "--source", "alfred"]) == 2
+    assert main(["build", "--source", "alfred"]) == 1
     monkeypatch.setenv("MACRO_DATA_ARCHIVE", str(tmp_path / "a"))
-    assert main(["build", "--source", "nope"]) == 2
+    assert main(["build", "--source", "nope"]) == 1
     with pytest.raises(SystemExit) as exc:
         main(["frobnicate"])
     assert exc.value.code == 2
@@ -18,7 +18,7 @@ def test_usage_error_exit_2(monkeypatch, tmp_path, capsys):
 def test_adapter_allow_list(monkeypatch, tmp_path):
     monkeypatch.setenv("MACRO_DATA_ARCHIVE", str(tmp_path / "a"))
     monkeypatch.setenv("MACRO_DATA_ADAPTERS", "fredmd")
-    assert main(["report", "--source", "alfred"]) == 2
+    assert main(["report", "--source", "alfred"]) == 1
 
 
 def test_exit_codes_and_report_file(monkeypatch, tmp_path, capsys):

@@ -48,7 +48,8 @@ macro-data publish --write                        # open-data-store publisher, m
 macro-data verify --source alfred                 # rebuild from the archive, compare with the store
 ```
 
-Exit codes: 0 ok, 3 degraded, 1 error, 2 usage. Reading: `docs/PUBLIC_API.md`.
+Exit codes: 0 ok, 3 degraded, 1 error (a usage error refused before any work included, as
+market-data), 2 argparse usage errors only. Reading: `docs/PUBLIC_API.md`.
 
 ## Parameters
 

@@ -9,3 +9,5 @@
   dated provider segments; FRED/ALFRED and FRED-MD/QD adapters.
 - Deterministic vintage build, pipeline and `macro-data` CLI; point-in-time read API
   (`docs/PUBLIC_API.md`).
+- Contracts partitioned by `source_code`, like every open-data-store standard contract;
+  `macro_surprises` carries the release `round` in its key.

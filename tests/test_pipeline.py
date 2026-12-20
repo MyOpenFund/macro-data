@@ -239,3 +239,18 @@ def test_fredmd_dropped_mnemonic_keeps_entry(archive):
     archive.put(FetchResult("fredmd", "2026-10-md.csv", "vintage", b"<html>", "t", t, "ok"))
     cat = full_catalog(archive)
     assert {"us_fredmd_rpi", "us_fredmd_indpro"} <= set(cat.entries)
+
+
+def test_published_sources_not_restamped(archive, tmp_path):
+    from macro_data.sources import sources
+
+    fetch(adapter(), [FetchRequest("observations", KEYS)], archive)
+    tables = {MACRO_OBSERVATIONS: built(archive).tables["macro_observations"]}
+    published = {s.code: s for s in sources()}
+    landing = tmp_path / "landing"
+    publish(tables, landing=landing, run_id="r", write=True, published_sources=published)
+    assert sorted(d.name for d in landing.iterdir()) == ["macro_observations_v1"]
+
+
+def test_contracts_partitioned_by_source():
+    assert all(c.partition_by == ("source_code",) for c in contracts())

@@ -1,7 +1,8 @@
 """Command line: ``macro-data <command>`` (spec §5, plan Task 10).
 
 Operator order: ``catalog sync`` → ``fetch`` → ``build`` → ``publish`` (then ``verify``).
-Every command is a dry run unless ``--write``. Exit codes: 0 ok, 3 degraded, 1 error, 2 usage.
+Every command is a dry run unless ``--write``. Exit codes: 0 ok, 3 degraded, 1 error (a usage
+error refused before any work included, as market-data), 2 argparse usage errors only.
 Paths come from the environment: ``MACRO_DATA_ARCHIVE`` (raw archive), ``MACRO_DATA_LANDING``
 (landing zone; default: the open-data-store landing of ``OPEN_DATA_STORE_*``), and
 ``MACRO_DATA_REPORTS`` (a JSON report per run, optional).
@@ -70,6 +71,21 @@ def _landing() -> Path:
         raise UsageError(f"set {LANDING_ENV} or the open-data-store variables ({exc})") from exc
 
 
+def _published_sources() -> dict:
+    """Source declarations already published in the store (diffed before a ``sources`` batch,
+    as market-data does); empty when no store is configured (every declaration is written)."""
+    from open_data_store.config import StoreConfig
+    from open_data_store.reader import Store
+    from open_data_store.sources import published_sources
+
+    try:
+        cfg = StoreConfig.from_env()
+    except RuntimeError:
+        return {}
+    with Store.open(cfg) as store:
+        return published_sources(store)
+
+
 def _archive() -> RawArchive:
     try:
         return RawArchive()
@@ -131,7 +147,13 @@ def cmd_catalog_sync(args, run_id: str) -> list[StepResult]:
         rule_version=RULE_VERSION,
         redistribution=redistribution,
     )
-    res = publish({MACRO_SERIES: table}, landing=_landing(), run_id=run_id, write=args.write)
+    res = publish(
+        {MACRO_SERIES: table},
+        landing=_landing(),
+        run_id=run_id,
+        write=args.write,
+        published_sources=_published_sources(),
+    )
     res.step = "catalog sync"
     return [res]
 
@@ -203,7 +225,14 @@ def cmd_build(args, run_id: str) -> list[StepResult]:
         MACRO_OBSERVATIONS: res.tables[MACRO_OBSERVATIONS.name],
         MACRO_FETCH_LOG: res.tables[MACRO_FETCH_LOG.name],
     }
-    return [res, publish(tables, landing=_landing(), run_id=run_id, write=args.write)]
+    landing = _landing()
+    published = _published_sources()
+    return [
+        res,
+        publish(
+            tables, landing=landing, run_id=run_id, write=args.write, published_sources=published
+        ),
+    ]
 
 
 def cmd_publish(args, run_id: str) -> list[StepResult]:
@@ -286,9 +315,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     run_id = new_run_id()
     try:
         results = args.func(args, run_id)
-    except UsageError as exc:
+    except UsageError as exc:  # refused before any work: 1, as market-data; argparse keeps 2
         print(f"macro-data: {exc}", file=sys.stderr)
-        return 2
+        return 1
     except (ArchiveError, ParseError) as exc:
         print(f"macro-data: error: {exc}", file=sys.stderr)
         return 1

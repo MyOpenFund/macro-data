@@ -83,6 +83,7 @@ def _contract(name: str, doc: str, columns: tuple[Column, ...], key: tuple[str, 
         columns=(*_COMMON, *columns),
         natural_key=key,
         entity_column_pair=None,
+        partition_by=("source_code",),  # as every standard contract: scopes publisher lookups
         doc=doc,
         requires_declared_source=True,
     )
@@ -181,6 +182,7 @@ MACRO_SURPRISES = _contract(
         _req("series_id"),
         _req("reference_period"),
         _req("release_id"),
+        _req("round", allowed=RELEASE_ROUNDS, doc="Release round (US GDP advance, second, ...)."),
         _req("released_at", _TS),
         _req("actual", pa.float64()),
         _req("expected", pa.float64()),
@@ -196,6 +198,7 @@ MACRO_SURPRISES = _contract(
         "source_code",
         "series_id",
         "valid_date",
+        "round",
         "method",
         "method_version",
         "expectation_source",

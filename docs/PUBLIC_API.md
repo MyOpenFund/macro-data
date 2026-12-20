@@ -1,6 +1,6 @@
 # Public API
 
-What consumers (impact-lab, the MCP, notebooks) may import from `myopenfund-macro-data`. Anything
+What consumers (quant-lab, the MCP, notebooks) may import from `myopenfund-macro-data`. Anything
 else is internal and may change in any release. `tests/test_public_api.py` checks every signature
 below with `inspect.signature`: changing one is a breaking change (MAJOR before 1.0 = MINOR).
 
@@ -33,18 +33,19 @@ highest rule version it lists. Observations, releases and surprises stay strictl
 Every result carries `metadata_basis = latest` in its schema metadata.
 
 **Superseded rule versions (spec §17 S1).** Rows of an older `rule_version` stay in the store for
-audit. Only `macro_data.read` (and the impact-lab plugin built on it) filters them; a generic
+audit. Only `macro_data.read` (and the quant-lab source built on it) filters them; a generic
 open-data-store read, the MCP or a SQL query sees every rule version and must filter on the
 catalogue's `rule_version` itself.
 
-## Mapping to impact-lab (spec §17 S9)
+## Mapping to quant-lab (spec §17 S9; formerly impact-lab)
 
-| macro-data | impact-lab |
+| macro-data | quant-lab |
 |---|---|
-| `series_asof` / `first_release` rows | `SeriesFrame`: `valid_date` = `period_start`, `observed_at`, `known_at` |
-| `macro_releases`, `macro_surprises` rows | `EventSource`: `event_time` = `released_at` |
+| `series_asof` / `first_release` rows | `MarketSource` → `SeriesFrame`: `valid_date` = `period_start`, `known_at`, `observed_at` |
+| `observed_at` | filled by macro-data for market values only (curves); null for statistics, where quant-lab takes the release instant (`known_at`) |
+| `macro_releases`, `macro_surprises` rows | `EventSource`: `event_time` = `released_at`; `round` in the attributes |
 | `pit_tier`, `known_at_basis` (through `known_at_kind_effective`), `initial_backfill` | frame metadata |
-| `metadata_basis = latest` | disclosed with every frame |
+| `metadata_basis = latest` (schema metadata) | quant-lab's `ex_post_metadata` disclosure: the catalogue and rule version are read latest |
 
 ## `macro_data.contracts`
 
@@ -65,4 +66,4 @@ spec's `estimated` kind maps `ESTIMATED_BASES` to it.
 ## Command line
 
 `macro-data catalog sync | fetch | backfill | build | publish | verify | report`; dry run unless
-`--write`; exit codes 0 ok, 3 degraded, 1 error, 2 usage.
+`--write`; exit codes 0 ok, 3 degraded, 1 error (usage errors refused before any work included), 2 argparse usage errors.
