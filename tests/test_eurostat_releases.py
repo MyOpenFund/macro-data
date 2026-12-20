@@ -584,3 +584,25 @@ def test_build_dates_flash_at_1100_luxembourg_and_surfaces_revisions(tmp_path):
     assert head["known_at_basis"] == "release_rule"
     assert not any(r["vintage_label"] == "2-30012015-bp" for r in rows)
     assert [f.code for f in res.findings] == ["revised_in_place"]
+
+
+def test_weights_only_corrigendum_keeps_values():
+    # 2-03032026-ap: "Corrigendum: The weights of euro area components were corrected …";
+    # the rates are unchanged (no `rr` on them): values kept, the correction reported
+    r = result("release_page", "2-03032026-ap")
+    rows = {x["provider_key"]: x for x in A.parse(r).to_pylist()}
+    assert rows["hicp_flash:headline"]["value"] == 1.9
+    assert rows["hicp_flash:headline"]["period"] == "2026-02"
+    assert rows["hicp_flash:core"]["value"] == 2.4
+    (flag,) = A.parse_flags(r).to_pylist()
+    assert flag["flag"] == "corrected_weights_only" and "weights" in flag["detail"]
+
+
+def test_corrigendum_with_a_corrected_rate_still_excluded():
+    page = (FIX / "2-03032026-ap.html").read_text(encoding="utf-8")
+    i = page.index("719.8rr")
+    j = page.index("2.4e", i)
+    corrected = page[:j] + "2.5rr" + page[j + len("2.4e") :]  # core rate corrected for error
+    r = result("release_page", "2-03032026-ap", payload=corrected.encode())
+    assert A.parse(r).num_rows == 0
+    assert A.parse_flags(r).to_pylist()[0]["flag"] == "revised_in_place"
