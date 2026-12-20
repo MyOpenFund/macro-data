@@ -69,13 +69,14 @@ VINTAGE_KINDS = {
     "ecb_rtd": ("history",),
     "philly_rtdsm": ("rtdsm",),
     "philly_spf": ("spf",),
+    "eurostat_releases": ("release_page", "release_pdf"),
 }
 NEW_YORK = "America/New_York"
 # ECB Real-Time Database vintages carry Economic Bulletin dates: known at the end of that day.
 RTD_TZ = "Europe/Berlin"
 DEFAULT_KINDS = ("observations",)
 # Sources whose versions carry their own vintage day; one fetch per provider series.
-VINTAGE_DATED = frozenset({"alfred", "ecb_rtd", "philly_rtdsm", "philly_spf"})
+VINTAGE_DATED = frozenset({"alfred", "ecb_rtd", "philly_rtdsm", "philly_spf", "eurostat_releases"})
 # Sources whose archive request key is the provider key (one fetch per provider series).
 REQUEST_IS_KEY = frozenset({"alfred", "ecb_rtd"})
 MATCH_WINDOW_DAYS = 10
@@ -412,6 +413,11 @@ def build_observations(
             continue
         try:
             table = pa.concat_tables([adapter.parse(p) for p in pages])
+            flags = getattr(adapter, "parse_flags", None)
+            for p in pages if flags else ():
+                for f in flags(p).to_pylist():
+                    # a release corrected in place: its values are not emitted (original lost)
+                    findings.append(Finding(f["flag"], f["release_code"], f["detail"] or ""))
         except ParseError as exc:
             attempts.append((fid, pages, None, exc))
             continue

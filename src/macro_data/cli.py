@@ -21,6 +21,7 @@ from pathlib import Path
 from macro_data import RULE_VERSION, __version__
 from macro_data.adapters.base import Adapter, FetchRequest, ParseError, allowed_adapters
 from macro_data.adapters.calendars import CalendarAdapter
+from macro_data.adapters.eurostat_releases import EurostatReleasesAdapter
 from macro_data.adapters.fred import FredAdapter
 from macro_data.adapters.fredmd import FredMdAdapter
 from macro_data.adapters.philly import PhillyAdapter
@@ -61,6 +62,7 @@ SOURCES_WITH_ADAPTER = (
     "bls_calendar",
     "bea_calendar",
     "eurostat_calendar",
+    "eurostat_releases",
 )
 CALENDARS = {"bls_calendar": "bls", "bea_calendar": "bea", "eurostat_calendar": "eurostat"}
 
@@ -83,6 +85,8 @@ def make_adapter(source_code: str, catalog: Catalog, archive: RawArchive | None 
         return PhillyAdapter("philly_spf", release_dates=dates)
     if source_code in CALENDARS:
         return CalendarAdapter(CALENDARS[source_code])
+    if source_code == "eurostat_releases":
+        return EurostatReleasesAdapter()
     if source_code == "alfred":
         freq = {
             k: catalog.provider_series("alfred", k).frequency for k in catalog.keys_for("alfred")
@@ -203,6 +207,8 @@ def cmd_fetch(args, run_id: str) -> list[StepResult]:
         _ref, latest = list(archive.history("fredmd", "index", "index"))[-1]
         urls = [u for u in adapter.list_files(latest) if _needs_fetch(archive, adapter, u)]
         return [index, fetch(adapter, [FetchRequest("vintage", tuple(urls))], archive)]
+    if args.source == "eurostat_releases":
+        return _fetch_releases(args, archive, adapter)
     if args.source in DEFAULT_FETCH:
         requests = DEFAULT_FETCH[args.source](args, catalog)
         if not args.write:
@@ -217,6 +223,35 @@ def cmd_fetch(args, run_id: str) -> list[StepResult]:
         res = StepResult("fetch", counts={"would_fetch": len(req.keys)})
         return [res]
     return [fetch(adapter, [req], archive, write=True)]
+
+
+RELEASES_FROM = "2015-01-01"
+
+
+def _fetch_releases(args, archive: RawArchive, adapter) -> list[StepResult]:
+    """Feed pages (``--keys`` page numbers, default the newest page), then every listed release
+    of a read type since 2015 not yet archived, oldest first: each release is a new vintage of
+    its period, and the build keeps history append-only in fetch order."""
+    pages = tuple(args.keys or ("1",))
+    if not args.write:
+        return [StepResult("fetch", counts={"would_fetch_pages": len(pages)})]
+    index = fetch(adapter, [FetchRequest("index", pages)], archive, write=True)
+    if index.status == "error":
+        return [index]
+    listed: dict[str, datetime] = {}
+    for _ref, r in archive.iter("eurostat_releases", kind="index"):
+        try:
+            rows = adapter.parse(r).to_pylist()
+        except ParseError:
+            continue
+        for row in rows:
+            if row["release_type"] and row["published"].date().isoformat() >= RELEASES_FROM:
+                listed[row["release_code"]] = row["published"]
+    have = set(archive.request_keys("eurostat_releases", "release_page")) | set(
+        archive.request_keys("eurostat_releases", "release_pdf")
+    )
+    todo = tuple(c for c, _ in sorted(listed.items(), key=lambda kv: kv[1]) if c not in have)
+    return [index, fetch(adapter, [FetchRequest("release", todo)], archive)]
 
 
 def _rtdsm_files(catalog: Catalog) -> list[str]:

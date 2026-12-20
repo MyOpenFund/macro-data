@@ -6,6 +6,7 @@
 
 [[series]]
 series_id = "ea_hicp_yoy"
+first_release_source = "eurostat_releases"
 title = "Euro area HICP, all items, annual rate"
 area = "ea"
 concept = "price"
@@ -23,9 +24,13 @@ vintage_to = 2026-12-31
 source_code = "eurostat"
 provider_key = "prc_hicp_minr/M.RCH_A.TOTAL.EA"
 vintage_from = 2027-01-01
+[[series.segment]]
+source_code = "eurostat_releases"
+provider_key = "hicp_flash:headline"
 
 [[series]]
 series_id = "ea_hicp_core_yoy"
+first_release_source = "eurostat_releases"
 title = "Euro area HICP excluding energy, food, alcohol and tobacco, annual rate"
 area = "ea"
 concept = "price"
@@ -38,6 +43,9 @@ surprise_methods = ["naive"]
 [[series.segment]]
 source_code = "eurostat"
 provider_key = "prc_hicp_minr/M.RCH_A.TOT_X_NRG_FOOD.EA"
+[[series.segment]]
+source_code = "eurostat_releases"
+provider_key = "hicp_flash:core"
 
 [[series]]
 series_id = "ea_gdp_real"
@@ -291,3 +299,43 @@ revision_risk = "low"
 [[series.segment]]
 source_code = "ecb"
 provider_key = "YC/B.U2.EUR.4F.G_N_C.SV_C_YM.SR_30Y"
+
+# GDP flash rates (Eurostat news releases: preliminary flash, then flash) beside the quarterly
+# growth rates captured from Eurostat's database (the revision source).
+[[series]]
+series_id = "ea_gdp_qoq"
+first_release_source = "eurostat_releases"
+title = "Euro area GDP growth, q/q, chain-linked volumes, SCA"
+area = "ea"
+concept = "activity"
+unit = "percent"
+frequency = "Q"
+pit_tier = "B"
+release_id = "eurostat.gdp"
+headline_transform = "level"
+surprise_methods = ["naive"]
+[[series.segment]]
+source_code = "eurostat"
+provider_key = "namq_10_gdp/Q.CLV_PCH_PRE.SCA.B1GQ.EA"
+[[series.segment]]
+source_code = "eurostat_releases"
+provider_key = "gdp_flash:qoq"
+
+[[series]]
+series_id = "ea_gdp_yoy"
+first_release_source = "eurostat_releases"
+title = "Euro area GDP growth, y/y, chain-linked volumes, SCA"
+area = "ea"
+concept = "activity"
+unit = "percent"
+frequency = "Q"
+pit_tier = "B"
+release_id = "eurostat.gdp"
+headline_transform = "level"
+surprise_methods = []
+[[series.segment]]
+source_code = "eurostat"
+provider_key = "namq_10_gdp/Q.CLV_PCH_SM.SCA.B1GQ.EA"
+[[series.segment]]
+source_code = "eurostat_releases"
+provider_key = "gdp_flash:yoy"

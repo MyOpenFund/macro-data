@@ -1,0 +1,78 @@
+ 
+ 
+ 
+ 
+29/2019  -  14 February 2019 
+ 
+ 
+Merged publication of flash estimates of GDP and employment 
+With this release, Eurostat is merging the flash estimates of GDP and employment growth in the euro area and in the EU, 
+published around 45 days after the reference quarter, in a single news release. 
+ 
+ 
+GDP and employment flash estimates for the fourth quarter of 2018 
+GDP up by 0.2% and employment up by 0.3% in 
+the euro area  
+In the EU28, both GDP and employment up by 0.2% 
+ 
+ 
+GDP growth in the euro area and EU28 
+Seasonally adjusted GDP rose by 0.2% in both the euro area (EA19) and the EU28 during the fourth quarter of 
+2018, compared with the previous quarter, according to a flash estimate published by Eurostat, the statistical 
+office of the European Union. In the third quarter of 2018, GDP had grown by 0.2% in the euro area and by 0.3% 
+in the EU28.  
+Compared with the same quarter of the previous year, seasonally adjusted GDP rose by 1.2% in the euro area and 
+by 1.4% in the EU28 in the fourth quarter of 2018, after +1.6% and +1.8% respectively in the third quarter.  
+Over the whole year 2018, GDP rose by 1.8% in the euro area and by 1.9% in the EU28, based on seasonally and 
+calendar adjusted quarterly data. The annual growth rate for 2017 was +2.4% for both the euro area and the 
+EU28. 
+ 
+* United States data for 2018Q4 are not yet available. 
+ 
+EA19 EU28 United States*
+GDP growth rates 
+% change over the previous quarter, based on seasonally adjusted data
+
+ 
+ 
+Employment growth in the euro area and EU28 
+The number of employed persons increased by 0.3% in the euro area and by 0.2% in the EU28 in the fourth 
+quarter of 2018, compared with the previous quarter. In the third quarter of 2018, employment had grown by 0.2% 
+in both the euro area and in the EU28.  
+Compared with the same quarter of the previous year, employment increased by 1.2% in both the euro area and 
+the EU28 in the fourth quarter of 2018, after +1.3% and +1.2% respectively in the third quarter of 2018.  
+Over the whole year 2018, employment rose by 1.4% in the euro area and by 1.3% in the EU28, based on 
+unadjusted quarterly data. The annual growth rate for 2017 was +1.6% for both the euro area and the EU28. 
+These data provide a picture of labour input consistent with the output and income measure of national accounts.  
+Growth rates of employment in persons 
+ 
+Percentage change compared with 
+the previous quarter  
+(based on seasonally adjusted data) 
+Percentage change compared with 
+the same quarter of the previous year  
+(based on unadjusted data) 
+2018 2018 
+Q1 Q2 Q3 Q4 Q1 Q2 Q3 Q4 
+EA19 0.4 0.4 0.2 0.3 1.5 1.6 1.3 1.2 
+EU28 0.5 0.4 0.2 0.2 1.5 1.3 1.2 1.2 
+The source dataset can be found here (quarterly change), here (annual change) and here (levels). 
+ 
+  
+EA19 EU28
+Growth of employment in persons
+% change over the previous quarter, based on seasonally adjusted data
+ 
+ 
+Growth rates of GDP in volume 
+(based on seasonally adjusted* data) 
+ 
+Percentage change compared with the 
+previous quarter 
+Percentage change compared with the 
+same quarter of the previous year 
+2018 2018 
+Q1 Q2 Q3 Q4 Q1 Q2 Q3 Q4 
+EA19 0.4 0.4 0.2 0.2 2.4 2.2 1.6 1.2 
+EU28 0.4 0.5 0.3 0.2 2.3 2.2 1.8 1.4 
+
