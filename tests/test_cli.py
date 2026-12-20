@@ -40,3 +40,17 @@ def test_fetch_without_key_is_error(monkeypatch, tmp_path, capsys):
     monkeypatch.delenv("MACRO_DATA_ADAPTERS", raising=False)
     assert main(["fetch", "--source", "alfred", "--keys", "CPILFESL", "--write"]) == 1
     assert "FRED_API_KEY" in capsys.readouterr().out
+
+
+def test_every_source_has_a_dry_run(monkeypatch, tmp_path, capsys):
+    from macro_data.cli import SOURCES_WITH_ADAPTER
+
+    monkeypatch.setenv("MACRO_DATA_ARCHIVE", str(tmp_path / "a"))
+    monkeypatch.setenv("MACRO_DATA_LANDING", str(tmp_path / "landing"))
+    monkeypatch.delenv("MACRO_DATA_ADAPTERS", raising=False)
+    for source in SOURCES_WITH_ADAPTER:
+        if source == "fredmd":
+            continue  # its dry run lists the index page over the network
+        assert main(["fetch", "--source", source]) == 0, source
+        assert main(["build", "--source", source]) == 0, source
+    assert not (tmp_path / "landing").exists()

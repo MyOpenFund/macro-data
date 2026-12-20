@@ -29,9 +29,18 @@ from macro_data import RULE_VERSION
 from macro_data.adapters.base import Adapter, FetchRequest, MissingKeyError, ParseError
 from macro_data.adapters.fredmd import generated_entries_all
 from macro_data.archive import RawArchive
-from macro_data.build import BuildResult, Finding, _complete, _groups, build_observations
+from macro_data.build import (
+    CALENDAR_SOURCES,
+    BuildResult,
+    Finding,
+    _complete,
+    _groups,
+    build_observations,
+    build_releases,
+    calendar_times,
+)
 from macro_data.catalog import Catalog, load_catalog
-from macro_data.contracts import MACRO_FETCH_LOG, MACRO_OBSERVATIONS
+from macro_data.contracts import MACRO_FETCH_LOG, MACRO_OBSERVATIONS, MACRO_RELEASES
 from macro_data.http import HttpError
 from macro_data.sources import sources
 from macro_data.timing import ReleaseRule
@@ -179,6 +188,42 @@ def full_catalog(archive: RawArchive | None = None, paths: Sequence[Path] | None
     return load_catalog(paths, generated=generated)
 
 
+def calendar_from_archive(
+    archive: RawArchive, catalog: Catalog, rules: Sequence[ReleaseRule]
+) -> dict[tuple[str, date], datetime]:
+    """Official release times from every archived calendar (for dating ALFRED vintages); a
+    calendar that does not parse is left out here (its own build reports it)."""
+    from macro_data.adapters.calendars import CalendarAdapter
+
+    out: dict[tuple[str, date], datetime] = {}
+    for kind, code in (("bls", "bls_calendar"), ("bea", "bea_calendar")):
+        try:
+            res = build_releases(
+                archive,
+                catalog,
+                rules,
+                {code: CalendarAdapter(kind, contact="unused")},
+                source_code=code,
+                rule_version=RULE_VERSION,
+            )
+        except (ParseError, BatchInvalid):
+            continue
+        out.update(calendar_times(res.table))
+    return out
+
+
+def spf_release_dates(archive: RawArchive) -> dict[str, date]:
+    """SPF News Release Dates from the newest archived official table that parses."""
+    from macro_data.adapters.philly import parse_release_dates
+
+    for _ref, r in reversed(list(archive.iter("philly_spf", kind="release_dates"))):
+        try:
+            return parse_release_dates(r.payload)
+        except ParseError:
+            continue
+    return {}
+
+
 def build_fetch_log(
     archive: RawArchive,
     adapter: Adapter,
@@ -229,8 +274,27 @@ def build(
     tolerance_bdays: int = 1,
     now: datetime | None = None,
 ) -> StepResult:
-    """Build observation and fetch-log tables for one source."""
+    """Build observation (or, for a calendar, release) and fetch-log tables for one source."""
     res = StepResult("build")
+    if source_code in CALENDAR_SOURCES:
+        try:
+            out = build_releases(
+                archive,
+                catalog,
+                rules,
+                adapters,
+                source_code=source_code,
+                rule_version=rule_version,
+                now=now,
+            )
+            log = build_fetch_log(archive, adapters[source_code], source_code=source_code, now=now)
+        except (ParseError, BatchInvalid) as exc:
+            res.findings.append(Finding("build_failed", source_code, str(exc)))
+            res.worsen("error")
+            return res
+        res.tables = {MACRO_RELEASES.name: out.table, MACRO_FETCH_LOG.name: log}
+        res.counts = {"releases": out.table.num_rows, "fetch_log": log.num_rows}
+        return res
     tier_b = {
         s.provider_key: e.tier_b_since
         for e in catalog.entries.values()
