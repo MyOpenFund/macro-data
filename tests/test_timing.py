@@ -181,3 +181,8 @@ def test_dates_agree_skips_holidays():
     assert not dates_agree(date(2026, 11, 25), date(2026, 11, 27), calendar="target")
     # Good Friday 2026-04-03 and Easter Monday 04-06 are TARGET holidays
     assert dates_agree(date(2026, 4, 2), date(2026, 4, 7), calendar="target")
+
+
+def test_h15_skips_one_off_closure():
+    # 2025-12-24 and 12-26 were federal closures: a 12-23 point is published on 12-29 (Monday)
+    assert release_known_at("fed", "h15", date(2025, 12, 23), RULES).at.date() == date(2025, 12, 29)

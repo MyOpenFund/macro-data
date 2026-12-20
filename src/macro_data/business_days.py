@@ -3,8 +3,10 @@ calendar for US providers, TARGET for euro-area providers. Rules only, no networ
 
 from __future__ import annotations
 
+import tomllib
 from datetime import date, timedelta
-from functools import lru_cache
+from functools import cache, lru_cache
+from importlib.resources import files
 
 __all__ = ["CALENDARS", "add_business_days", "holidays", "is_business_day"]
 
@@ -45,8 +47,21 @@ def _observed(d: date) -> date:
     return d
 
 
+@cache
+def _closures(calendar: str) -> frozenset[date]:
+    """One-off closures listed in the packaged calendar/closures.toml."""
+    raw = files("macro_data.calendar").joinpath("closures.toml").read_text(encoding="utf-8")
+    return frozenset(tomllib.loads(raw).get(calendar, {}).get("closures", []))
+
+
 @lru_cache(maxsize=512)
 def holidays(calendar: str, year: int) -> frozenset[date]:
+    """Regular holidays of ``calendar`` in ``year`` plus its listed one-off closures."""
+    extra = {d for d in _closures(calendar) if d.year == year}
+    return _regular(calendar, year) | extra
+
+
+def _regular(calendar: str, year: int) -> frozenset[date]:
     if calendar == "us_federal":
         days = {
             _observed(date(year, 1, 1)),

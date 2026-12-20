@@ -277,22 +277,34 @@ def _by_segment(store, series_id: str, as_of: datetime) -> tuple[list[dict], lis
 
 
 def _first_per_period(rows: list[dict]) -> dict[date, dict]:
+    """The earliest published version of each period. A period whose earliest version is
+    ``initial_backfill`` has no first release from this source: its later versions are
+    revisions, never a first print."""
     first: dict[date, dict] = {}
+    seen: set[date] = set()
     for r in sorted(rows, key=lambda r: r["known_at"]):
-        if r["status"] != "withdrawn" and not r["initial_backfill"]:
-            first.setdefault(r["valid_date"], r)
+        d = r["valid_date"]
+        if d in seen or r["status"] == "withdrawn":
+            continue
+        seen.add(d)
+        if not r["initial_backfill"]:
+            first[d] = r
     return first
 
 
 def first_release(store, series_id: str, *, as_of: datetime | None = None) -> pa.Table:
     """The first published value of every period (flash when there is one), known at as_of.
 
-    The entry's first-release source wins where it has the period; ``initial_backfill`` rows
-    are never a first release."""
+    The entry's first-release source wins where it has the period, unless the revision source
+    printed it earlier; a period first seen as ``initial_backfill`` has no first release from
+    that source."""
     as_of = _aware(as_of, "as_of")
     revision, first_source = _by_segment(store, series_id, as_of)
     first = _first_per_period(revision)
-    first.update(_first_per_period(first_source))
+    for d, r in _first_per_period(first_source).items():
+        # the first-release source wins unless the revision source printed the period earlier
+        if d not in first or r["known_at"] <= first[d]["known_at"]:
+            first[d] = r
     return _table(list(first.values()))
 
 
@@ -347,8 +359,10 @@ def releases(
 
 
 def catalog(store, *, as_of: datetime | None = None, **filters) -> pa.Table:
-    """``macro_series`` rows as known at as_of (default now); ``filters`` = column=value."""
-    return store.read_asof(MACRO_SERIES.table_name, _aware(as_of, "as_of"), filters=filters or None)
+    """``macro_series`` rows as known at as_of (default now: the catalogue is system knowledge,
+    read latest by the other helpers); ``filters`` = column=value."""
+    t = store.read_asof(MACRO_SERIES.table_name, _aware(as_of, "as_of"), filters=filters or None)
+    return t.replace_schema_metadata({**(t.schema.metadata or {}), **METADATA_BASIS})
 
 
 def surprises(

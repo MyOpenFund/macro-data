@@ -64,18 +64,10 @@ DEFAULT_KIND = "observations"
 VINTAGE_DATED = frozenset({"alfred"})
 MATCH_WINDOW_DAYS = 10
 EURO_PROVIDERS = frozenset({"eurostat", "ecb", "bundesbank"})
-# Spec §17 S2: a value in a series' first ALFRED vintage whose period ended more than this many
-# days before that vintage was released long before ALFRED recorded it: ``initial_backfill``.
-# About one release cycle plus the usual publication lag, by frequency.
-INITIAL_BACKFILL_LAG_DAYS = {"D": 7, "W": 14, "M": 45, "Q": 120, "S": 200, "A": 400}
-
-
-def _period_end(start: date, frequency: str) -> date:
-    months = {"M": 1, "Q": 3, "S": 6, "A": 12}.get(frequency)
-    if months is None:
-        return start + timedelta(days=6 if frequency == "W" else 0)
-    m = start.month - 1 + months
-    return date(start.year + m // 12, m % 12 + 1, 1) - timedelta(days=1)
+# Spec §17 S2 (``initial_backfill``): in a series' first ALFRED vintage, only the latest period
+# can be a first print; every earlier period was released (and possibly revised) before ALFRED
+# recorded it. Tighter than the spec's "more than one release cycle" wording: no lag to tune, and
+# a fast release (payrolls, claims) never passes a revised value off as a first print.
 
 
 @dataclass(frozen=True)
@@ -428,6 +420,13 @@ def build_observations(
         for v in vs:
             if v.vintage_day is not None and v.status != "withdrawn":
                 first_vintage[key] = min(first_vintage.get(key, v.vintage_day), v.vintage_day)
+    # latest period present in each series' first vintage: the only possible first print there
+    first_vintage_top: dict[str, date] = {}
+    for (key, _period), vs in versions.items():
+        for v in vs:
+            if v.vintage_day is not None and v.vintage_day == first_vintage.get(key):
+                top = first_vintage_top.get(key, v.period_start)
+                first_vintage_top[key] = max(top, v.period_start)
     rows = []
     for (key, period), vs in sorted(versions.items()):
         try:
@@ -481,8 +480,7 @@ def build_observations(
             backfill_flag = bool(
                 v.vintage_day is not None
                 and v.vintage_day == first_vintage.get(key)
-                and (v.vintage_day - _period_end(v.period_start, v.frequency)).days
-                > INITIAL_BACKFILL_LAG_DAYS.get(v.frequency, 45)
+                and v.period_start < first_vintage_top[key]
             )
             last_state, last_known = state, known.at
             if known.at > now:

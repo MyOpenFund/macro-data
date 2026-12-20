@@ -464,3 +464,13 @@ def test_capture_window_other_series_release_collected(archive):
     cal = {("eurostat.gdp_flash", date(2026, 10, 30)): utc(2026, 10, 30, 10)}
     got = rows_for(build(archive, source="eurostat", release_calendar=cal), "2026-09")
     assert got[-1]["known_at"] == utc(2026, 11, 5) and got[-1]["known_at_kind"] == "collected"
+
+
+def test_fast_release_previous_month_flagged_in_first_vintage(archive):
+    # payrolls-like: first vintage on 2008-10-03 carries August (revised) and September
+    alfred_fetch(
+        archive,
+        [o("2008-08-01", "137.4", "2008-10-03"), o("2008-09-01", "137.3", "2008-10-03")],
+    )
+    flags = {r["period"]: r["initial_backfill"] for r in build(archive).table.to_pylist()}
+    assert flags == {"2008-08": True, "2008-09": False}

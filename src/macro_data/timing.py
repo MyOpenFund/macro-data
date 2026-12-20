@@ -86,7 +86,9 @@ class ReleaseRule:
     tz: str
     effective_from: date
     source_url: str
-    # Publication on the n-th business day after the given day (curves: the observation day).
+    # Publication on the n-th business day after the given day. The day passed must be the
+    # OBSERVATION day for a rule with offset_bdays > 0 (curves); an ALFRED vintage day is already
+    # the publication day and needs a rule with offset 0.
     offset_bdays: int = 0
     business_calendar: str = "us_federal"
 

@@ -322,7 +322,8 @@ def test_first_release_excludes_initial_backfill(tmp_path):
     rows = [dict(obs("GDPC1", Q3, 100.0, utc(2008, 10, 30, 12, 30)), initial_backfill=True)]
     rows.append(obs("GDPC1", Q3, 101.0, utc(2008, 11, 25, 13, 30)))
     with make_store(tmp_path, "s", rows) as store:
-        assert values(read.first_release(store, "us_gdp_real")) == [("2008Q3", 101.0)]
+        # first seen as initial backfill: no first print; the later value is a revision
+        assert values(read.first_release(store, "us_gdp_real")) == []
 
 
 def test_known_at_kind_effective():

@@ -22,6 +22,7 @@ def test_us_federal_2026():
     ):
         assert d in h, d
     assert len(h) == 11
+    assert date(2025, 12, 24) in holidays("us_federal", 2025)  # one-off closure
 
 
 def test_target_easter():
