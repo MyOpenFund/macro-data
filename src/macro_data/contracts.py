@@ -6,6 +6,12 @@ common bitemporal columns, plus ``known_at_basis`` (how known_at was obtained) a
 natural key: open-data-store versions a key by known_at. ``rule_version`` is in the keys of the
 observation, release and surprise contracts, so a rule correction publishes new keys and old rows
 stay for audit.
+
+Rules the build keeps so that a rerun republishes identical rows (open-data-store refuses a row
+whose key and known_at match a published row but whose other columns differ): ``fetch_id`` is
+the first fetch that saw the value; any change to how another non-key column is computed is a
+new ``rule_version`` (or ``method_version`` for surprises); a row whose known_at is still in the
+future at build time is held back until a later run.
 """
 
 from __future__ import annotations
@@ -21,6 +27,7 @@ from macro_data.vocab import (
     OBS_STATUSES,
     PIT_TIERS,
     REDISTRIBUTION,
+    RELEASE_ROUNDS,
     REVISION_RISKS,
     SURPRISE_METHODS,
 )
@@ -125,8 +132,11 @@ MACRO_OBSERVATIONS = _contract(
         _req("pit_tier", allowed=PIT_TIERS),
         _opt("vintage_label", doc="Provider's vintage label (2026-08, ROUTPUT65Q4, ...)."),
         _opt("curve_id"),
-        _opt("tenor_months", pa.int16()),
-        _req("fetch_id", doc="macro_fetch_log fetch the value was read from."),
+        _opt("tenor_months", pa.float64(), doc="Tenor in months; 1.5 for a 6-week bill."),
+        _req(
+            "fetch_id",
+            doc="First macro_fetch_log fetch in which this value was seen (stable across reruns).",
+        ),
     ),
     ("source_code", "provider_key", "valid_date", "rule_version"),
 )
@@ -139,11 +149,12 @@ MACRO_RELEASES = _contract(
         _req("release_id"),
         _req("release_name"),
         _req("reference_period"),
+        _req("round", allowed=RELEASE_ROUNDS, doc="Release round within the reference period."),
         _opt("scheduled_at", _TS),
         _opt("released_at", _TS),
         _opt("series_ids", doc="Comma list of series_id the release carries."),
     ),
-    ("source_code", "release_id", "valid_date", "rule_version"),
+    ("source_code", "release_id", "valid_date", "round", "rule_version"),
 )
 
 MACRO_SURPRISES = _contract(
@@ -165,7 +176,15 @@ MACRO_SURPRISES = _contract(
         _req("expectation_known_at", _TS),
         _req("params_json"),
     ),
-    ("source_code", "series_id", "valid_date", "method", "method_version", "rule_version"),
+    (
+        "source_code",
+        "series_id",
+        "valid_date",
+        "method",
+        "method_version",
+        "expectation_source",
+        "rule_version",
+    ),
 )
 
 MACRO_FETCH_LOG = _contract(

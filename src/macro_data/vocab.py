@@ -19,10 +19,12 @@ ESTIMATED_BASES = ("release_rule", "date_end_of_day", "bulletin_date", "vintage_
 PIT_TIERS = ("A", "B", "C")
 OBS_STATUSES = ("ok", "provisional", "estimated", "withdrawn")
 REDISTRIBUTION = ("open", "restricted", "excluded")
-FREQUENCIES = ("D", "W", "M", "Q", "A")
+FREQUENCIES = ("D", "W", "M", "Q", "S", "A")  # S = semi-annual
 SURPRISE_METHODS = ("nowcast", "survey", "naive")
 FETCH_STATUSES = ("ok", "empty", "not_found", "partial", "error")
 REVISION_RISKS = ("low", "normal")
+# Round of a release event within one reference period (US GDP advance/second/third, EA flashes).
+RELEASE_ROUNDS = ("single", "preliminary_flash", "flash", "advance", "second", "third", "final")
 SOURCE_CODES = (
     "alfred",
     "fredmd",

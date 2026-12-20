@@ -90,3 +90,8 @@ def test_rule_version_in_keys():
 def test_fingerprints_golden():
     golden = json.loads(GOLDEN.read_text())
     assert {c.name: c.fingerprint() for c in ALL} == golden
+
+
+def test_release_rounds_and_expectation_source_in_keys():
+    assert "round" in mc.MACRO_RELEASES.natural_key
+    assert "expectation_source" in mc.MACRO_SURPRISES.natural_key
