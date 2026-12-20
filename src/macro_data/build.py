@@ -59,10 +59,20 @@ __all__ = ["BuildResult", "Finding", "build_catalog_rows", "build_observations"]
 
 FREDMD_TZ = "America/New_York"
 # Archive kinds that carry observations, per source.
-VINTAGE_KINDS = {"alfred": ("observations",), "fredmd": ("vintage",), "treasury": ("par", "real")}
+VINTAGE_KINDS = {
+    "alfred": ("observations",),
+    "fredmd": ("vintage",),
+    "treasury": ("par", "real"),
+    "ecb": ("data",),
+    "eurostat": ("data",),
+    "bundesbank": ("data",),
+    "ecb_rtd": ("history",),
+}
+# ECB Real-Time Database vintages carry Economic Bulletin dates: known at the end of that day.
+RTD_TZ = "Europe/Berlin"
 DEFAULT_KINDS = ("observations",)
 # Sources whose versions carry their own vintage day; one fetch per provider series.
-VINTAGE_DATED = frozenset({"alfred"})
+VINTAGE_DATED = frozenset({"alfred", "ecb_rtd"})
 MATCH_WINDOW_DAYS = 10
 EURO_PROVIDERS = frozenset({"eurostat", "ecb", "bundesbank"})
 # Spec §17 S2 (``initial_backfill``): in a series' first ALFRED vintage, only the latest period
@@ -457,9 +467,14 @@ def build_observations(
             state = (v.value, v.status)
             if state == last_state:
                 continue
-            tier = entry.pit_tier
+            # a capture source (no vintages of its own) is tier B whatever the entry's other
+            # segments are; vintage sources and FRED-MD files keep the entry's tier
+            vintaged = source_code in VINTAGE_DATED or source_code == "fredmd"
+            tier = entry.pit_tier if vintaged else "B"
             if v.known is not None:
                 known = v.known
+            elif v.vintage_day is not None and source_code == "ecb_rtd":
+                known = KnownAt(end_of_day(v.vintage_day, RTD_TZ), "published", "bulletin_date")
             elif v.vintage_day is not None:
                 known = _time_of(
                     entry.release_id,
@@ -474,7 +489,7 @@ def build_observations(
                 )
             elif (since is not None and v.period_start < since) or (
                 since is None
-                and entry.pit_tier == "B"
+                and tier == "B"
                 and last_state is None
                 and v.fetched_at == first_capture.get(key)
             ):

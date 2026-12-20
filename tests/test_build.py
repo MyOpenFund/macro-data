@@ -114,7 +114,7 @@ def capture(archive, snapshot, at):
         FetchResult(
             source_code="eurostat",
             request_key="HICP",
-            kind="observations",
+            kind="data",
             payload=json.dumps(snapshot).encode(),
             content_type="application/json",
             fetched_at=at,

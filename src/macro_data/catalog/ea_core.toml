@@ -1,1 +1,293 @@
-# Euro-area core series: entries added in plan Task 12.
+# Euro-area core (spec §7, plan Task 12) and euro-area curves (Task 14).
+# History from the ECB Real-Time Database (tier A, Economic Bulletin vintages) until 2026-12-31;
+# Eurostat captures (tier B) from 2027-01-01, the first full year of the daily NAS job (move the
+# boundary if capture starts later). Euro area = EA21 since January 2026; "EA" (moving
+# composition) where the dataset offers it. A future enlargement adds a dated segment.
+
+[[series]]
+series_id = "ea_hicp_yoy"
+title = "Euro area HICP, all items, annual rate"
+area = "ea"
+concept = "price"
+unit = "percent"
+frequency = "M"
+pit_tier = "A"
+release_id = "eurostat.hicp"
+headline_transform = "level"
+surprise_methods = ["naive"]
+[[series.segment]]
+source_code = "ecb_rtd"
+provider_key = "M.S0.N.P_C_OV.A"
+vintage_to = 2026-12-31
+[[series.segment]]
+source_code = "eurostat"
+provider_key = "prc_hicp_minr/M.RCH_A.TOTAL.EA"
+vintage_from = 2027-01-01
+
+[[series]]
+series_id = "ea_hicp_core_yoy"
+title = "Euro area HICP excluding energy, food, alcohol and tobacco, annual rate"
+area = "ea"
+concept = "price"
+unit = "percent"
+frequency = "M"
+pit_tier = "B"
+release_id = "eurostat.hicp"
+headline_transform = "level"
+surprise_methods = ["naive"]
+[[series.segment]]
+source_code = "eurostat"
+provider_key = "prc_hicp_minr/M.RCH_A.TOT_X_NRG_FOOD.EA"
+
+[[series]]
+series_id = "ea_gdp_real"
+title = "Euro area GDP at market prices, chain-linked volumes"
+area = "ea"
+concept = "activity"
+unit = "euro"
+frequency = "Q"
+pit_tier = "A"
+release_id = "eurostat.gdp"
+headline_transform = "qoq_pct"
+surprise_methods = ["naive"]
+scale = "millions"
+[[series.segment]]
+source_code = "ecb_rtd"
+provider_key = "Q.S0.S.G_GDPM_TO_C.E"
+vintage_to = 2026-12-31
+[[series.segment]]
+source_code = "eurostat"
+provider_key = "namq_10_gdp/Q.CLV20_MEUR.SCA.B1GQ.EA"
+vintage_from = 2027-01-01
+
+[[series]]
+series_id = "ea_unemployment_rate"
+title = "Euro area unemployment rate, 15-74, SA"
+area = "ea"
+concept = "labour"
+unit = "percent"
+frequency = "M"
+pit_tier = "A"
+release_id = "eurostat.unemployment"
+headline_transform = "level"
+surprise_methods = ["naive"]
+[[series.segment]]
+source_code = "ecb_rtd"
+provider_key = "M.S0.S.L_UNETO.F"
+vintage_to = 2026-12-31
+[[series.segment]]
+source_code = "eurostat"
+provider_key = "une_rt_m/M.SA.TOTAL.PC_ACT.T.EA21"
+vintage_from = 2027-01-01
+
+[[series]]
+series_id = "ea_ip_index"
+title = "Euro area industrial production, B-D, SCA, 2021=100"
+area = "ea"
+concept = "activity"
+unit = "index 2021=100"
+frequency = "M"
+pit_tier = "B"
+release_id = "eurostat.industrial_production"
+headline_transform = "mom_pct"
+surprise_methods = ["naive"]
+[[series.segment]]
+source_code = "eurostat"
+provider_key = "sts_inpr_m/M.PRD.B-D.SCA.I21.EA21"
+
+[[series]]
+series_id = "ea_retail_volume"
+title = "Euro area retail trade volume, G47, SCA, 2021=100"
+area = "ea"
+concept = "activity"
+unit = "index 2021=100"
+frequency = "M"
+pit_tier = "B"
+release_id = "eurostat.retail_trade"
+headline_transform = "mom_pct"
+surprise_methods = ["naive"]
+[[series.segment]]
+source_code = "eurostat"
+provider_key = "sts_trtu_m/M.VOL_SLS.G47.SCA.I21.EA21"
+
+[[series]]
+series_id = "ea_esi"
+title = "Euro area economic sentiment indicator"
+area = "ea"
+concept = "survey"
+unit = "index"
+frequency = "M"
+pit_tier = "A"
+release_id = "ec.esi"
+headline_transform = "level"
+surprise_methods = ["naive"]
+[[series.segment]]
+source_code = "ecb_rtd"
+provider_key = "M.S0.S.Y_ESIND.F"
+vintage_to = 2026-12-31
+[[series.segment]]
+source_code = "eurostat"
+provider_key = "ei_bssi_m_r2/M.BS-ESI-I.SA.EA21"
+vintage_from = 2027-01-01
+
+[[series]]
+series_id = "de_bund_yield_10y"
+title = "German Federal securities yield, 10y (Svensson term structure)"
+area = "de"
+concept = "yield"
+unit = "percent"
+frequency = "D"
+pit_tier = "B"
+release_id = "bundesbank.yields"
+headline_transform = "level"
+surprise_methods = []
+curve_id = "de_bund_svensson"
+tenor_months = 120.0
+revision_risk = "low"
+[[series.segment]]
+source_code = "bundesbank"
+provider_key = "BBSIS/D.I.ZST.ZI.EUR.S1311.B.A604.R10XX.R.A.A._Z._Z.A"
+
+[[series]]
+series_id = "ea_yc_aaa_2y"
+title = "Euro area AAA government spot yield, 2y (ECB, Svensson)"
+area = "ea"
+concept = "yield"
+unit = "percent"
+frequency = "D"
+pit_tier = "B"
+release_id = "ecb.yield_curve"
+headline_transform = "level"
+surprise_methods = []
+curve_id = "ea_yc_aaa"
+tenor_months = 24.0
+revision_risk = "low"
+[[series.segment]]
+source_code = "ecb"
+provider_key = "YC/B.U2.EUR.4F.G_N_A.SV_C_YM.SR_2Y"
+
+[[series]]
+series_id = "ea_yc_aaa_5y"
+title = "Euro area AAA government spot yield, 5y (ECB, Svensson)"
+area = "ea"
+concept = "yield"
+unit = "percent"
+frequency = "D"
+pit_tier = "B"
+release_id = "ecb.yield_curve"
+headline_transform = "level"
+surprise_methods = []
+curve_id = "ea_yc_aaa"
+tenor_months = 60.0
+revision_risk = "low"
+[[series.segment]]
+source_code = "ecb"
+provider_key = "YC/B.U2.EUR.4F.G_N_A.SV_C_YM.SR_5Y"
+
+[[series]]
+series_id = "ea_yc_aaa_10y"
+title = "Euro area AAA government spot yield, 10y (ECB, Svensson)"
+area = "ea"
+concept = "yield"
+unit = "percent"
+frequency = "D"
+pit_tier = "B"
+release_id = "ecb.yield_curve"
+headline_transform = "level"
+surprise_methods = []
+curve_id = "ea_yc_aaa"
+tenor_months = 120.0
+revision_risk = "low"
+[[series.segment]]
+source_code = "ecb"
+provider_key = "YC/B.U2.EUR.4F.G_N_A.SV_C_YM.SR_10Y"
+
+[[series]]
+series_id = "ea_yc_aaa_30y"
+title = "Euro area AAA government spot yield, 30y (ECB, Svensson)"
+area = "ea"
+concept = "yield"
+unit = "percent"
+frequency = "D"
+pit_tier = "B"
+release_id = "ecb.yield_curve"
+headline_transform = "level"
+surprise_methods = []
+curve_id = "ea_yc_aaa"
+tenor_months = 360.0
+revision_risk = "low"
+[[series.segment]]
+source_code = "ecb"
+provider_key = "YC/B.U2.EUR.4F.G_N_A.SV_C_YM.SR_30Y"
+
+[[series]]
+series_id = "ea_yc_all_2y"
+title = "Euro area all-issuer government spot yield, 2y (ECB, Svensson)"
+area = "ea"
+concept = "yield"
+unit = "percent"
+frequency = "D"
+pit_tier = "B"
+release_id = "ecb.yield_curve"
+headline_transform = "level"
+surprise_methods = []
+curve_id = "ea_yc_all"
+tenor_months = 24.0
+revision_risk = "low"
+[[series.segment]]
+source_code = "ecb"
+provider_key = "YC/B.U2.EUR.4F.G_N_C.SV_C_YM.SR_2Y"
+
+[[series]]
+series_id = "ea_yc_all_5y"
+title = "Euro area all-issuer government spot yield, 5y (ECB, Svensson)"
+area = "ea"
+concept = "yield"
+unit = "percent"
+frequency = "D"
+pit_tier = "B"
+release_id = "ecb.yield_curve"
+headline_transform = "level"
+surprise_methods = []
+curve_id = "ea_yc_all"
+tenor_months = 60.0
+revision_risk = "low"
+[[series.segment]]
+source_code = "ecb"
+provider_key = "YC/B.U2.EUR.4F.G_N_C.SV_C_YM.SR_5Y"
+
+[[series]]
+series_id = "ea_yc_all_10y"
+title = "Euro area all-issuer government spot yield, 10y (ECB, Svensson)"
+area = "ea"
+concept = "yield"
+unit = "percent"
+frequency = "D"
+pit_tier = "B"
+release_id = "ecb.yield_curve"
+headline_transform = "level"
+surprise_methods = []
+curve_id = "ea_yc_all"
+tenor_months = 120.0
+revision_risk = "low"
+[[series.segment]]
+source_code = "ecb"
+provider_key = "YC/B.U2.EUR.4F.G_N_C.SV_C_YM.SR_10Y"
+
+[[series]]
+series_id = "ea_yc_all_30y"
+title = "Euro area all-issuer government spot yield, 30y (ECB, Svensson)"
+area = "ea"
+concept = "yield"
+unit = "percent"
+frequency = "D"
+pit_tier = "B"
+release_id = "ecb.yield_curve"
+headline_transform = "level"
+surprise_methods = []
+curve_id = "ea_yc_all"
+tenor_months = 360.0
+revision_risk = "low"
+[[series.segment]]
+source_code = "ecb"
+provider_key = "YC/B.U2.EUR.4F.G_N_C.SV_C_YM.SR_30Y"

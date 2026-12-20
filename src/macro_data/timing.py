@@ -52,6 +52,7 @@ PROVIDER_TZ = {
     "philly_spf": "America/New_York",
     "eurostat": "Europe/Luxembourg",
     "ecb": "Europe/Berlin",
+    "ecb_rtd": "Europe/Berlin",
     "bundesbank": "Europe/Berlin",
 }
 

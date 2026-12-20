@@ -29,7 +29,7 @@ from macro_data.vocab import (
 __all__ = ["SERIES_ID_RE", "Catalog", "CatalogEntry", "Segment", "load_catalog"]
 
 SERIES_ID_RE = r"^[a-z]{2}_[a-z0-9_]{2,60}$"
-HEADLINE_TRANSFORMS = ("level", "diff", "mom_pct", "qoq_saar", "yoy")
+HEADLINE_TRANSFORMS = ("level", "diff", "mom_pct", "qoq_pct", "qoq_saar", "yoy")
 PACKAGED = ("us_core.toml", "ea_core.toml", "curves.toml")
 
 

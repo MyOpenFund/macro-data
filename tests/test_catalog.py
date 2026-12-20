@@ -39,7 +39,7 @@ def entry(sid="us_gdp_real", segments=None):
 def test_load_us_core():
     cat = load_catalog()
     # spec §7 US core list: 14 series (the plan's "15" counted one twice)
-    core = [e for e in cat.entries.values() if e.curve_id is None]
+    core = [e for e in cat.entries.values() if e.curve_id is None and e.area == "us"]
     assert len(core) == 14
     assert all(re.fullmatch(SERIES_ID_RE, s) for s in cat.entries)
     cpi = cat.entries["us_cpi_core_sa_index"]

@@ -82,12 +82,17 @@ class RateLimitedClient:
             now = self._next
         self._next = now + self.interval
 
-    def get(self, url: str, params: Mapping[str, str] | None = None) -> httpx.Response:
+    def get(
+        self,
+        url: str,
+        params: Mapping[str, str] | None = None,
+        headers: Mapping[str, str] | None = None,
+    ) -> httpx.Response:
         last = None
         for attempt in range(MAX_ATTEMPTS):
             self._wait_turn()
             try:
-                resp = self._http.get(url, params=params)
+                resp = self._http.get(url, params=params, headers=headers)
             except httpx.TransportError as exc:
                 last = f"{type(exc).__name__}"
                 delay = None
