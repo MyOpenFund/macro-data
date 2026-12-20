@@ -1,0 +1,42 @@
+import json
+
+import pytest
+
+from macro_data.cli import main
+
+
+def test_usage_error_exit_codes(monkeypatch, tmp_path, capsys):
+    monkeypatch.delenv("MACRO_DATA_ARCHIVE", raising=False)
+    assert main(["build", "--source", "alfred"]) == 1
+    monkeypatch.setenv("MACRO_DATA_ARCHIVE", str(tmp_path / "a"))
+    assert main(["build", "--source", "nope"]) == 1
+    with pytest.raises(SystemExit) as exc:
+        main(["frobnicate"])
+    assert exc.value.code == 2
+
+
+def test_adapter_allow_list(monkeypatch, tmp_path):
+    monkeypatch.setenv("MACRO_DATA_ARCHIVE", str(tmp_path / "a"))
+    monkeypatch.setenv("MACRO_DATA_ADAPTERS", "fredmd")
+    assert main(["report", "--source", "alfred"]) == 1
+
+
+def test_exit_codes_and_report_file(monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv("MACRO_DATA_ARCHIVE", str(tmp_path / "a"))
+    monkeypatch.setenv("MACRO_DATA_REPORTS", str(tmp_path / "r"))
+    monkeypatch.delenv("MACRO_DATA_ADAPTERS", raising=False)
+    assert main(["report", "--source", "alfred"]) == 0  # empty archive: nothing to build
+    out = json.loads(capsys.readouterr().out)
+    assert out["status"] == "ok" and out["steps"][0]["step"] == "build"
+    assert len(list((tmp_path / "r").glob("*.json"))) == 1
+    monkeypatch.setenv("MACRO_DATA_LANDING", str(tmp_path / "landing"))
+    assert main(["build", "--source", "alfred"]) == 0
+    assert not (tmp_path / "landing").exists()  # dry run
+
+
+def test_fetch_without_key_is_error(monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv("MACRO_DATA_ARCHIVE", str(tmp_path / "a"))
+    monkeypatch.delenv("FRED_API_KEY", raising=False)
+    monkeypatch.delenv("MACRO_DATA_ADAPTERS", raising=False)
+    assert main(["fetch", "--source", "alfred", "--keys", "CPILFESL", "--write"]) == 1
+    assert "FRED_API_KEY" in capsys.readouterr().out

@@ -1,0 +1,131 @@
+# Release-time rules: the official local time at which a release is published, by provider and
+# release, with the date from which the rule applies and the page that states it. Used when a
+# vintage carries a date only (ALFRED realtime_start, release archives). A row with a later
+# effective_from overrides an earlier one from that date on. Basis written on each row: release_rule.
+# Change a time only with its source; a change that moves a known_at earlier is a review item.
+# effective_from is the earliest date the time is sourced for; days before it fall back to the end
+# of the day (conservative) until an older, sourced row is added. Exceptional releases (a shutdown
+# delay published at another time) are not covered by a rule: the official calendar row wins when
+# the release calendar has it; otherwise the rule time stands (known limitation, see README).
+
+[[rule]]
+provider = "bls"
+release = "cpi"
+local_time = "08:30"
+tz = "America/New_York"
+effective_from = 1990-01-01
+source_url = "https://www.bls.gov/schedule/news_release/cpi.htm"
+
+[[rule]]
+provider = "bls"
+release = "employment_situation"
+local_time = "08:30"
+tz = "America/New_York"
+effective_from = 1990-01-01
+source_url = "https://www.bls.gov/schedule/news_release/empsit.htm"
+
+[[rule]]
+provider = "bea"
+release = "gdp"
+local_time = "08:30"
+tz = "America/New_York"
+effective_from = 1990-01-01
+source_url = "https://www.bea.gov/news/schedule"
+
+[[rule]]
+provider = "bea"
+release = "personal_income"
+local_time = "08:30"
+tz = "America/New_York"
+effective_from = 2015-01-01
+source_url = "https://www.bea.gov/news/schedule"
+
+[[rule]]
+provider = "census"
+release = "retail_sales"
+local_time = "08:30"
+tz = "America/New_York"
+effective_from = 1990-01-01
+source_url = "https://www.census.gov/retail/index.html"
+
+[[rule]]
+provider = "fed"
+release = "g17"
+local_time = "09:15"
+tz = "America/New_York"
+effective_from = 1990-01-01
+source_url = "https://www.federalreserve.gov/releases/g17/"
+
+[[rule]]
+provider = "dol"
+release = "claims"
+local_time = "08:30"
+tz = "America/New_York"
+effective_from = 1990-01-01
+source_url = "https://www.dol.gov/ui/data.pdf"
+
+[[rule]]
+provider = "nyfed"
+release = "empire_state"
+local_time = "08:30"
+tz = "America/New_York"
+effective_from = 2001-07-01
+source_url = "https://www.newyorkfed.org/survey/empire/empiresurvey_overview"
+
+[[rule]]
+provider = "philly"
+release = "manufacturing_outlook"
+local_time = "08:30"
+tz = "America/New_York"
+effective_from = 2020-01-01
+source_url = "https://www.philadelphiafed.org/surveys-and-data/regional-economic-analysis/manufacturing-business-outlook-survey"
+
+[[rule]]
+provider = "eurostat"
+release = "euro_indicators"
+local_time = "11:00"
+tz = "Europe/Luxembourg"
+effective_from = 2010-01-01
+source_url = "https://ec.europa.eu/eurostat/news/release-calendar"
+
+# Curves (spec §17 B1, fact check 2026-12-20). The day passed is the OBSERVATION day; the value is
+# published offset_bdays business days later at local_time. No curve value exists before our first
+# capture except as tier C (known_at = fetch time), so these rules only date captured points.
+[[rule]]
+provider = "fed"
+release = "h15"
+local_time = "16:30"
+tz = "America/New_York"
+effective_from = 1990-01-01
+offset_bdays = 1
+business_calendar = "us_federal"
+source_url = "https://www.federalreserve.gov/releases/h15/"
+
+[[rule]]
+provider = "treasury"
+release = "yield_curve"
+local_time = "18:00"
+tz = "America/New_York"
+effective_from = 1990-01-01
+source_url = "https://home.treasury.gov/policy-issues/financing-the-government/interest-rate-statistics/treasury-yield-curve-methodology"
+
+[[rule]]
+provider = "ecb"
+release = "yield_curve"
+local_time = "12:00"
+tz = "Europe/Berlin"
+effective_from = 1990-01-01
+offset_bdays = 1
+business_calendar = "target"
+source_url = "https://www.ecb.europa.eu/stats/financial_markets_and_interest_rates/euro_area_yield_curves/html/index.en.html"
+
+# No stated time: one observed update at 12:36 Berlin; 13:00 keeps a margin (captures confirm).
+[[rule]]
+provider = "bundesbank"
+release = "yields"
+local_time = "13:00"
+tz = "Europe/Berlin"
+effective_from = 1990-01-01
+offset_bdays = 1
+business_calendar = "target"
+source_url = "https://www.bundesbank.de/en/statistics/money-and-capital-markets/interest-rates-and-yields"

@@ -1,0 +1,9 @@
+{"realtime_start":"1776-07-04","realtime_end":"9999-12-31","observation_start":"1600-01-01","observation_end":"9999-12-31","units":"lin","output_type":1,"file_type":"json","order_by":"observation_date","sort_order":"asc","count":6,"offset":0,"limit":100000,
+"observations":[
+{"realtime_start":"2008-09-16","realtime_end":"2008-10-15","date":"2008-08-01","value":"216.512"},
+{"realtime_start":"2008-10-16","realtime_end":"9999-12-31","date":"2008-08-01","value":"216.530"},
+{"realtime_start":"2008-10-16","realtime_end":"2009-02-19","date":"2008-09-01","value":"216.995"},
+{"realtime_start":"2009-02-20","realtime_end":"2013-02-20","date":"2008-09-01","value":"217.021"},
+{"realtime_start":"2013-02-21","realtime_end":"9999-12-31","date":"2008-09-01","value":"216.951"},
+{"realtime_start":"2008-11-19","realtime_end":"9999-12-31","date":"2008-10-01","value":"."}
+]}

@@ -1,0 +1,476 @@
+import json
+from datetime import UTC, date, datetime, timedelta
+
+import pyarrow as pa
+import pytest
+from open_data_store.writer.batch import content_hash
+
+from macro_data.adapters.base import RAW_OBS_SCHEMA
+from macro_data.adapters.fred import FredAdapter
+from macro_data.adapters.fredmd import FredMdAdapter
+from macro_data.archive import FetchResult, RawArchive
+from macro_data.build import build_catalog_rows, build_observations
+from macro_data.catalog import CatalogEntry, Segment, load_catalog
+from macro_data.contracts import MACRO_OBSERVATIONS, MACRO_SERIES
+from macro_data.timing import load_rules
+
+RULES = load_rules()
+NOW = datetime(2026, 12, 20, 12, tzinfo=UTC)
+
+
+def utc(*a):
+    return datetime(*a, tzinfo=UTC)
+
+
+def entry(sid, code, key, freq="M", tier="A", release="bls.cpi", **kw):
+    return CatalogEntry(
+        series_id=sid,
+        title=sid,
+        area=sid[:2],
+        concept="c",
+        unit="u",
+        frequency=freq,
+        segments=(Segment(code, key, None, None),),
+        pit_tier=tier,
+        release_id=release,
+        **kw,
+    )
+
+
+CAT = load_catalog(
+    [],
+    generated=[
+        entry("us_cpi_core", "alfred", "CPILFESL"),
+        entry("us_fredmd_rpi", "fredmd", "md:RPI", release=None),
+        entry("ea_hicp", "eurostat", "HICP", tier="B", release="eurostat.euro_indicators"),
+    ],
+)
+
+
+FETCHED = datetime(2026, 12, 18, 12, tzinfo=UTC)
+
+
+def alfred_fetch(archive, obs, at=FETCHED, group="g1", page=0, pages=1):
+    payload = json.dumps({"count": len(obs), "observations": obs}).encode()
+    r = FetchResult(
+        source_code="alfred",
+        request_key="CPILFESL",
+        kind="observations",
+        payload=payload,
+        content_type="application/json",
+        fetched_at=at,
+        status="ok",
+        request={"fetch_group": group, "page": str(page), "pages": str(pages)},
+    )
+    return archive.put(r)
+
+
+def o(day, value, start, end="9999-12-31"):
+    return {"date": day, "value": value, "realtime_start": start, "realtime_end": end}
+
+
+def build(archive, source="alfred", **kw):
+    adapters = {
+        "alfred": FredAdapter(api_key="k", frequency={"CPILFESL": "M"}),
+        "fredmd": FredMdAdapter(),
+        "eurostat": FakeCapture(),
+    }
+    kw.setdefault("now", NOW)
+    return build_observations(
+        archive, CAT, RULES, adapters, source_code=source, rule_version=1, **kw
+    )
+
+
+class FakeCapture:
+    """A tier-B provider: a full snapshot per fetch, no vintage dates."""
+
+    source_code = "eurostat"
+
+    def parse(self, result):
+        rows = []
+        for period, value in json.loads(result.payload).items():
+            y, m = (int(x) for x in period.split("-"))
+            rows.append(
+                {
+                    "source_code": "eurostat",
+                    "provider_key": "HICP",
+                    "period_start": date(y, m, 1),
+                    "period": period,
+                    "frequency": "M",
+                    "value": value,
+                    "status": "ok",
+                    "vintage_day": None,
+                    "vintage_end": None,
+                    "vintage_label": None,
+                    "curve_id": None,
+                    "tenor_months": None,
+                }
+            )
+        return pa.Table.from_pylist(rows, schema=RAW_OBS_SCHEMA)
+
+
+def capture(archive, snapshot, at):
+    return archive.put(
+        FetchResult(
+            source_code="eurostat",
+            request_key="HICP",
+            kind="observations",
+            payload=json.dumps(snapshot).encode(),
+            content_type="application/json",
+            fetched_at=at,
+            status="ok",
+        )
+    )
+
+
+@pytest.fixture
+def archive(tmp_path):
+    return RawArchive(tmp_path / "a")
+
+
+def rows_for(res, period):
+    return sorted(
+        (r for r in res.table.to_pylist() if r["period"] == period), key=lambda r: r["known_at"]
+    )
+
+
+def test_unchanged_value_not_reemitted(archive):
+    alfred_fetch(
+        archive,
+        [
+            o("2008-09-01", "216.995", "2008-10-16", "2008-11-18"),
+            o("2008-09-01", "216.995", "2008-11-19", "2009-02-19"),
+            o("2008-09-01", "217.021", "2009-02-20"),
+        ],
+    )
+    res = build(archive)
+    got = rows_for(res, "2008-09")
+    assert [r["value"] for r in got] == [216.995, 217.021]
+    assert res.table.schema == MACRO_OBSERVATIONS.schema
+
+
+def test_known_at_rule_and_columns(archive):
+    alfred_fetch(archive, [o("2008-09-01", "216.995", "2008-10-16")])
+    (r,) = build(archive).table.to_pylist()
+    assert r["known_at"] == utc(2008, 10, 16, 12, 30)
+    assert (r["known_at_kind"], r["known_at_basis"]) == ("published", "release_rule")
+    assert r["series_id"] == "us_cpi_core" and r["pit_tier"] == "A" and r["rule_version"] == 1
+    assert r["valid_date"] == date(2008, 9, 1) and r["source_code"] == "alfred"
+
+
+def test_benchmark_revision_years_later(archive):
+    alfred_fetch(
+        archive,
+        [
+            o("2008-09-01", "216.995", "2008-10-16", "2013-02-20"),
+            o("2008-09-01", "216.951", "2013-02-21"),
+        ],
+    )
+    got = rows_for(build(archive), "2008-09")
+    assert got[1]["known_at"].year == 2013 and got[1]["value"] == 216.951
+
+
+def test_deleted_then_restored(archive):
+    alfred_fetch(
+        archive,
+        [
+            o("2008-09-01", "216.995", "2008-10-16", "2009-01-15"),
+            o("2008-09-01", "217.100", "2009-03-01"),
+        ],
+    )
+    got = rows_for(build(archive), "2008-09")
+    assert [(r["value"], r["status"]) for r in got] == [
+        (216.995, "ok"),
+        (None, "withdrawn"),
+        (217.1, "ok"),
+    ]
+    assert got[1]["valid_date"] == date(2008, 9, 1)
+    # a deletion is dated at the end of its day, St. Louis time
+    assert got[1]["known_at"] == utc(2009, 1, 17, 5, 59, 59)
+    assert got[1]["known_at_basis"] == "date_end_of_day"
+
+
+def test_alfred_calendar_mismatch_keeps_later(archive):
+    alfred_fetch(archive, [o("2025-09-01", "330.1", "2025-11-14")])
+    cal = {("bls.cpi", date(2025, 11, 12)): utc(2025, 11, 12, 13, 30)}
+    res = build(archive, release_calendar=cal)
+    (r,) = res.table.to_pylist()
+    assert r["known_at"] == utc(2025, 11, 14, 13, 30)
+    assert [f.code for f in res.findings] == ["vintage_date_mismatch"]
+
+
+def test_calendar_time_used_when_dates_agree(archive):
+    alfred_fetch(archive, [o("2025-09-01", "330.1", "2025-11-12")])
+    cal = {("bls.cpi", date(2025, 11, 12)): utc(2025, 11, 12, 13, 31)}
+    (r,) = build(archive, release_calendar=cal).table.to_pylist()
+    assert r["known_at"] == utc(2025, 11, 12, 13, 31) and r["known_at_basis"] == "release_calendar"
+
+
+def test_calendar_later_within_tolerance_wins(archive):
+    # ALFRED Friday, calendar Monday: within 1 business day, the later (calendar) time is kept
+    alfred_fetch(archive, [o("2025-09-01", "330.1", "2025-12-12")])
+    cal = {("bls.cpi", date(2025, 12, 15)): utc(2025, 12, 15, 13, 30)}
+    res = build(archive, release_calendar=cal)
+    (r,) = res.table.to_pylist()
+    assert r["known_at"] == utc(2025, 12, 15, 13, 30) and not res.findings
+
+
+def test_tier_b_silent_revision_collected(archive):
+    capture(archive, {"2026-09": 2.1}, utc(2026, 10, 2, 9, 30))  # first capture
+    capture(archive, {"2026-09": 2.1, "2026-10": 2.3}, utc(2026, 11, 3, 10, 30))
+    capture(archive, {"2026-09": 2.2, "2026-10": 2.3}, utc(2026, 11, 20, 15))  # no release
+    cal = {("eurostat.euro_indicators", date(2026, 11, 3)): utc(2026, 11, 3, 10)}
+    res = build(archive, source="eurostat", release_calendar=cal)
+    oct_ = rows_for(res, "2026-10")
+    assert oct_[0]["known_at"] == utc(2026, 11, 3, 10) and oct_[0]["pit_tier"] == "B"
+    assert oct_[0]["known_at_basis"] == "release_calendar"
+    sep = rows_for(res, "2026-09")
+    assert sep[-1]["value"] == 2.2
+    assert (sep[-1]["known_at_kind"], sep[-1]["known_at_basis"]) == ("collected", "fetch_time")
+    assert sep[-1]["known_at"] == utc(2026, 11, 20, 15)
+    assert "unscheduled_revision" in [f.code for f in res.findings]
+
+
+def test_tier_c_prefix_uses_first_fetch(archive):
+    first = utc(2026, 10, 2, 9, 30)
+    capture(archive, {"2026-07": 1.9, "2026-08": 2.0, "2026-09": 2.1}, first)
+    capture(archive, {"2026-07": 1.9, "2026-08": 2.0, "2026-09": 2.1}, utc(2026, 10, 3))
+    res = build(archive, source="eurostat", tier_b_since={"HICP": date(2026, 9, 1)})
+    rows = {r["period"]: r for r in res.table.to_pylist()}
+    for p in ("2026-07", "2026-08"):
+        assert rows[p]["pit_tier"] == "C" and rows[p]["known_at"] == first
+        assert (rows[p]["known_at_kind"], rows[p]["known_at_basis"]) == (
+            "collected",
+            "backfill_fetch",
+        )
+    assert rows["2026-09"]["pit_tier"] == "B"
+    assert len(res.table) == 3
+
+
+def test_tier_b_dropped_period_withdrawn(archive):
+    capture(archive, {"2026-08": 2.0, "2026-09": 2.1}, utc(2026, 10, 2))
+    capture(archive, {"2026-09": 2.1}, utc(2026, 10, 5))
+    got = rows_for(build(archive, source="eurostat"), "2026-08")
+    assert [(r["value"], r["status"]) for r in got] == [(2.0, "ok"), (None, "withdrawn")]
+
+
+def test_fredmd_vintage_month_end(archive):
+    csv = b"sasdate,RPI\nTransform:,5\n1/1/1959,2583.560\n"
+    archive.put(
+        FetchResult("fredmd", "2026-08-md.csv", "vintage", csv, "text/csv", utc(2026, 12, 1), "ok")
+    )
+    (r,) = build(archive, source="fredmd").table.to_pylist()
+    assert r["known_at"] == datetime(2026, 9, 1, 3, 59, 59, tzinfo=UTC)
+    assert r["known_at_basis"] == "vintage_month_end" and r["vintage_label"] == "2026-08"
+
+
+def test_fredmd_revised_file_dated_at_fetch(archive):
+    base = b"sasdate,RPI\nTransform:,5\n1/1/1959,1.0\n"
+    rev = b"sasdate,RPI\nTransform:,5\n1/1/1959,1.5\n"
+    archive.put(
+        FetchResult("fredmd", "2026-08-md.csv", "vintage", base, "t", utc(2026, 12, 1), "ok")
+    )
+    archive.put(
+        FetchResult("fredmd", "2026-rev-08-md.csv", "vintage", rev, "t", utc(2026, 12, 2), "ok")
+    )
+    res = build(archive, source="fredmd")
+    got = sorted(res.table.to_pylist(), key=lambda r: r["known_at"])
+    assert [r["value"] for r in got] == [1.0, 1.5]
+    assert got[1]["known_at"] == utc(2026, 12, 2) and got[1]["known_at_basis"] == "fetch_time"
+
+
+def test_future_known_at_held_back(archive):
+    csv = b"sasdate,RPI\nTransform:,5\n1/1/1959,1.0\n"
+    archive.put(
+        FetchResult("fredmd", "2026-12-md.csv", "vintage", csv, "t", utc(2026, 12, 5), "ok")
+    )
+    res = build(archive, source="fredmd")
+    assert res.table.num_rows == 0
+    assert [f.code for f in res.findings] == ["held_back_future"]
+
+
+def test_incomplete_fetch_skipped(archive):
+    alfred_fetch(archive, [o("2008-09-01", "1", "2008-10-16")], group="g1", page=0, pages=2)
+    res = build(archive)
+    assert res.table.num_rows == 0
+    assert [f.code for f in res.findings] == ["incomplete_fetch"]
+
+
+def test_fetch_id_is_first_seen(archive):
+    obs = [o("2008-09-01", "216.995", "2008-10-16")]
+    first = alfred_fetch(archive, obs, at=utc(2026, 12, 1), group="a")
+    alfred_fetch(archive, obs, at=utc(2026, 12, 2), group="b")
+    (r,) = build(archive).table.to_pylist()
+    assert r["fetch_id"] == first
+
+
+def test_unknown_series_reported(archive):
+    payload = json.dumps({"count": 1, "observations": [o("2008-09-01", "1", "2008-10-16")]})
+    archive.put(
+        FetchResult("alfred", "ZZZ", "observations", payload.encode(), "j", utc(2026, 12, 1), "ok")
+    )
+    res = build(archive)
+    assert res.table.num_rows == 0 and [f.code for f in res.findings] == ["unknown_series"]
+
+
+def test_build_deterministic(archive):
+    alfred_fetch(
+        archive,
+        [
+            o("2008-09-01", "216.995", "2008-10-16", "2009-01-15"),
+            o("2008-09-01", "2", "2009-03-01"),
+        ],
+    )
+    capture(archive, {"2026-09": 2.1}, utc(2026, 10, 2))
+    a, b = build(archive), build(archive)
+    assert content_hash(a.table) == content_hash(b.table)
+    assert build(archive, now=NOW + timedelta(days=1)).table.equals(a.table)
+
+
+def test_build_catalog_rows():
+    cat = load_catalog()
+    t = build_catalog_rows(
+        cat, valid_from=date(2026, 12, 20), known_at=utc(2026, 12, 19, 6), rule_version=1
+    )
+    assert t.schema == MACRO_SERIES.schema
+    rows = {r["provider_key"]: r for r in t.to_pylist()}
+    assert rows["CPILFESL"]["series_id"] == "us_cpi_core_sa_index"
+    assert rows["CPILFESL"]["surprise_methods"] == "nowcast,naive"
+    assert rows["CPILFESL"]["known_at_basis"] == "fetch_time"
+    # alfred is not open at source level: restricted unless the series metadata says open
+    assert rows["CPILFESL"]["redistribution"] == "restricted"
+    t2 = build_catalog_rows(
+        cat,
+        valid_from=date(2026, 12, 20),
+        known_at=utc(2026, 12, 19, 6),
+        rule_version=1,
+        redistribution={("alfred", "CPILFESL"): "open"},
+    )
+    assert {r["provider_key"]: r for r in t2.to_pylist()}["CPILFESL"]["redistribution"] == "open"
+
+
+# Regression tests from the Task 9 review (look-ahead and rerun stability).
+
+
+def test_tier_b_new_period_not_dated_before_previous_capture(archive):
+    capture(archive, {"2026-09": 2.1}, utc(2026, 10, 2))
+    capture(archive, {"2026-09": 2.1}, utc(2026, 11, 10))
+    capture(archive, {"2026-09": 2.1, "2026-10": 2.3}, utc(2026, 11, 12))
+    cal = {("eurostat.euro_indicators", date(2026, 11, 3)): utc(2026, 11, 3, 10)}
+    (r,) = rows_for(build(archive, source="eurostat", release_calendar=cal), "2026-10")
+    assert r["known_at"] == utc(2026, 11, 12) and r["known_at_basis"] == "fetch_time"
+
+
+def test_tier_b_first_capture_never_calendar_dated(archive):
+    capture(archive, {"2026-10": 2.3}, utc(2026, 11, 12))
+    cal = {("eurostat.euro_indicators", date(2026, 11, 3)): utc(2026, 11, 3, 10)}
+    (r,) = build(archive, source="eurostat", release_calendar=cal).table.to_pylist()
+    assert r["known_at"] == utc(2026, 11, 12)
+
+
+def _md(archive, name, value, at):
+    csv = f"sasdate,RPI\nTransform:,5\n1/1/1959,{value}\n".encode()
+    archive.put(FetchResult("fredmd", name, "vintage", csv, "t", at, "ok"))
+
+
+def test_fredmd_revised_file_fetched_first_never_month_end(archive):
+    _md(archive, "2026-rev-08-md.csv", 1.5, utc(2026, 12, 1, 0, 0, 0))
+    _md(archive, "2026-08-md.csv", 1.0, utc(2026, 12, 1, 0, 0, 1))
+    got = sorted(build(archive, source="fredmd").table.to_pylist(), key=lambda r: r["known_at"])
+    assert [(r["value"], r["known_at_basis"]) for r in got] == [
+        (1.0, "vintage_month_end"),
+        (1.5, "fetch_time"),
+    ]
+
+
+def test_fredmd_late_revised_file_keeps_published_rows(archive):
+    _md(archive, "2026-08-md.csv", 1.0, utc(2026, 10, 1))
+    _md(archive, "2026-09-md.csv", 2.0, utc(2026, 10, 2))
+    before = build(archive, source="fredmd").table.to_pylist()
+    _md(archive, "2026-rev-08-md.csv", 1.5, utc(2026, 11, 2))
+    after = build(archive, source="fredmd").table.to_pylist()
+    assert all(r in after for r in before)
+    assert after[-1]["value"] == 1.5 and after[-1]["known_at"] == utc(2026, 11, 2)
+
+
+def test_alfred_rewritten_history_ignored_and_reported(archive):
+    alfred_fetch(
+        archive,
+        [o("2008-09-01", "1", "2008-10-10", "2008-11-19"), o("2008-09-01", "2", "2008-11-20")],
+        at=utc(2026, 12, 1),
+        group="a",
+    )
+    before = build(archive).table.to_pylist()
+    alfred_fetch(
+        archive,
+        [o("2008-09-01", "1", "2008-10-10", "2008-10-31"), o("2008-09-01", "2", "2008-11-01")],
+        at=utc(2026, 12, 2),
+        group="b",
+    )
+    res = build(archive)
+    assert res.table.to_pylist() == before
+    assert "provider_history_changed" in [f.code for f in res.findings]
+
+
+def test_calendar_collision_falls_back_to_own_day_not_fetch_time(archive):
+    alfred_fetch(
+        archive,
+        [
+            o("2025-09-01", "1", "2025-11-10", "2025-11-10"),
+            o("2025-09-01", "2", "2025-11-11", "2025-12-09"),
+            o("2025-09-01", "3", "2025-12-10"),
+        ],
+    )
+    cal = {("bls.cpi", date(2025, 11, 13)): utc(2025, 11, 13, 13, 30)}
+    got = rows_for(build(archive, release_calendar=cal), "2025-09")
+    assert [r["known_at"].date() for r in got] == [
+        date(2025, 11, 13),
+        date(2025, 11, 14),  # end of 11-11 snapped day would collide: own day's end (Chicago)
+        date(2025, 12, 10),
+    ]
+    assert all(r["known_at_kind"] == "published" for r in got)
+
+
+def test_midnight_calendar_entry_does_not_abort(archive):
+    alfred_fetch(archive, [o("2025-09-01", "1", "2025-11-12")])
+    cal = {("bls.cpi", date(2025, 11, 12)): utc(2025, 11, 12, 5)}  # 00:00 New York
+    res = build(archive, release_calendar=cal)
+    assert res.table.num_rows == 1
+    assert "calendar_time_refused" in [f.code for f in res.findings]
+
+
+def test_alfred_first_vintage_backfill_flagged(archive):
+    alfred_fetch(
+        archive,
+        [
+            o("2000-01-01", "170.0", "2008-10-16", "2009-01-01"),
+            o("2008-09-01", "216.995", "2008-10-16"),
+            o("2000-01-01", "170.1", "2009-01-02"),
+        ],
+    )
+    rows = {
+        (r["period"], r["value"]): r["initial_backfill"] for r in build(archive).table.to_pylist()
+    }
+    assert rows == {
+        ("2000-01", 170.0): True,
+        ("2008-09", 216.995): False,
+        ("2000-01", 170.1): False,
+    }
+
+
+def test_capture_window_other_series_release_collected(archive):
+    capture(archive, {"2026-09": 2.1}, utc(2026, 10, 2))
+    capture(archive, {"2026-09": 2.2}, utc(2026, 11, 5))
+    cal = {("eurostat.gdp_flash", date(2026, 10, 30)): utc(2026, 10, 30, 10)}
+    got = rows_for(build(archive, source="eurostat", release_calendar=cal), "2026-09")
+    assert got[-1]["known_at"] == utc(2026, 11, 5) and got[-1]["known_at_kind"] == "collected"
+
+
+def test_fast_release_previous_month_flagged_in_first_vintage(archive):
+    # payrolls-like: first vintage on 2008-10-03 carries August (revised) and September
+    alfred_fetch(
+        archive,
+        [o("2008-08-01", "137.4", "2008-10-03"), o("2008-09-01", "137.3", "2008-10-03")],
+    )
+    flags = {r["period"]: r["initial_backfill"] for r in build(archive).table.to_pylist()}
+    assert flags == {"2008-08": True, "2008-09": False}

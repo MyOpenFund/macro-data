@@ -1,0 +1,380 @@
+"""Pipeline steps: fetch → build → publish to landing → verify (spec §5, plan Task 10).
+
+Each step returns a ``StepResult`` with a status (``ok``, ``degraded``, ``error``), counts and
+findings. Nothing is written unless ``write=True``. The raw archive is the only state: a run that
+dies mid-fetch leaves what it fetched archived; the build uses complete fetches only, and the
+next ``backfill`` resumes with the provider series that have no complete fetch yet.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import uuid
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime
+from pathlib import Path
+from typing import Literal
+
+import pyarrow as pa
+import pyarrow.compute as pc
+from open_data_store.contracts.base import Contract
+from open_data_store.contracts.rules import BatchInvalid, conform
+from open_data_store.contracts.standard.sources import SOURCES
+from open_data_store.sources import SourceInfo, sources_table
+from open_data_store.writer.batch import write_batch
+
+from macro_data import RULE_VERSION
+from macro_data.adapters.base import Adapter, FetchRequest, MissingKeyError, ParseError
+from macro_data.adapters.fredmd import generated_entries_all
+from macro_data.archive import RawArchive
+from macro_data.build import BuildResult, Finding, _complete, _groups, build_observations
+from macro_data.catalog import Catalog, load_catalog
+from macro_data.contracts import MACRO_FETCH_LOG, MACRO_OBSERVATIONS
+from macro_data.http import HttpError
+from macro_data.sources import sources
+from macro_data.timing import ReleaseRule
+
+__all__ = [
+    "PRODUCER",
+    "StepResult",
+    "backfill",
+    "build",
+    "build_fetch_log",
+    "exit_code",
+    "fetch",
+    "full_catalog",
+    "new_run_id",
+    "publish",
+    "verify",
+]
+
+PRODUCER = "macro-data"
+FETCH_LOG_RULE_VERSION = 1
+Status = Literal["ok", "degraded", "error"]
+EXIT = {"ok": 0, "degraded": 3, "error": 1}
+_RANK = {"ok": 0, "degraded": 1, "error": 2}
+# Findings that make a step degraded rather than ok.
+DEGRADING = frozenset(
+    {
+        "vintage_date_mismatch",
+        "unscheduled_revision",
+        "unknown_series",
+        "incomplete_fetch",
+        "provider_history_changed",
+        "revised_vintage_file",
+        "superseded_bad_payload",
+        "calendar_time_refused",
+        "duplicate_vintage_member",
+    }
+)
+
+
+@dataclass
+class StepResult:
+    step: str
+    status: Status = "ok"
+    counts: dict[str, int] = field(default_factory=dict)
+    findings: list[Finding] = field(default_factory=list)
+    batches: list[str] = field(default_factory=list)
+    tables: dict[str, pa.Table] = field(default_factory=dict, repr=False)
+
+    def worsen(self, status: Status) -> None:
+        if _RANK[status] > _RANK[self.status]:
+            self.status = status
+
+    def to_dict(self) -> dict:
+        return {
+            "step": self.step,
+            "status": self.status,
+            "counts": dict(sorted(self.counts.items())),
+            "findings": [f.__dict__ for f in self.findings],
+            "batches": list(self.batches),
+        }
+
+
+def worst(results: Iterable[StepResult]) -> Status:
+    out: Status = "ok"
+    for r in results:
+        if _RANK[r.status] > _RANK[out]:
+            out = r.status
+    return out
+
+
+def exit_code(status: Status) -> int:
+    return EXIT[status]
+
+
+def new_run_id() -> str:
+    return datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ-") + uuid.uuid4().hex[:8]
+
+
+def fetch(
+    adapter: Adapter, requests: Sequence[FetchRequest], archive: RawArchive, *, write: bool = True
+) -> StepResult:
+    """Fetch every key of every request, archiving each answer (only with ``write``).
+
+    A key that fails (HTTP gave up, unparseable answer) ends the step in error; an HTTP failure
+    or a missing key stops the remaining keys (a provider refusing us is not hammered further).
+    """
+    res = StepResult("fetch")
+    for req in requests:
+        for key in req.keys:
+            one = FetchRequest(req.kind, (key,), req.start, req.end)
+            try:
+                for r in adapter.fetch(one):
+                    if write:
+                        archive.put(r)
+                    res.counts["fetched"] = res.counts.get("fetched", 0) + 1
+                    if r.kind != "index":
+                        adapter.parse(r)  # a layout change fails here, payload kept archived
+            except (HttpError, MissingKeyError) as exc:
+                res.findings.append(Finding("fetch_failed", key, str(exc)))
+                res.worsen("error")
+                return res
+            except ParseError as exc:
+                res.findings.append(Finding("parse_error", key, str(exc)))
+                res.worsen("error")
+    return res
+
+
+def complete_keys(archive: RawArchive, source_code: str) -> set[str]:
+    """Provider keys with at least one complete fetch in the archive."""
+    return {
+        pages[0].request_key for _fid, pages in _groups(archive, source_code) if _complete(pages)
+    }
+
+
+def backfill(
+    adapter: Adapter, keys: Sequence[str], archive: RawArchive, *, kind: str = "observations"
+) -> StepResult:
+    """Fetch the keys that have no complete fetch archived yet, in order; resumable."""
+    done = complete_keys(archive, adapter.source_code)
+    todo = [k for k in keys if k not in done]
+    res = fetch(adapter, [FetchRequest(kind, tuple(todo))], archive, write=True)
+    res.step = "backfill"
+    res.counts["skipped_done"] = len(keys) - len(todo)
+    return res
+
+
+def full_catalog(archive: RawArchive | None = None, paths: Sequence[Path] | None = None) -> Catalog:
+    """Packaged catalogue plus every FRED-MD/QD column seen in any archived vintage file (a
+    mnemonic dropped from a later vintage keeps its history); the newest file's entry wins. An
+    unreadable file is skipped here (the build reports it)."""
+    generated = []
+    if archive is not None:
+        # oldest first, so a later vintage's entry (title, transform code) replaces an older one
+        by_id: dict[str, tuple] = {}
+        for _ref, r in archive.iter("fredmd", kind="vintage"):
+            try:
+                entries = generated_entries_all(r)
+            except ParseError:
+                continue
+            for label, e in entries:
+                have = by_id.get(e.series_id)
+                if have is None or (label, r.fetched_at) >= have[0]:
+                    by_id[e.series_id] = ((label, r.fetched_at), e)
+        generated = [e for _, e in sorted(by_id.values(), key=lambda x: x[1].series_id)]
+    return load_catalog(paths, generated=generated)
+
+
+def build_fetch_log(
+    archive: RawArchive,
+    adapter: Adapter,
+    *,
+    source_code: str,
+    now: datetime | None = None,
+) -> pa.Table:
+    """Rows of ``macro_fetch_log``, one per archived answer (rebuilt from the archive).
+
+    Every column comes from the archive alone (never from a parser or the catalogue), so a
+    rerun after a parser fix or a catalogue change republishes identical rows."""
+    rows = []
+    for ref, r in archive.iter(source_code):
+        status = r.status
+        rows.append(
+            {
+                "valid_date": r.fetched_at.date(),
+                "known_at": r.fetched_at,
+                "known_at_kind": "collected",
+                "known_at_basis": "fetch_time",
+                # a fetch's time is its fetch time under every rule: the column is constant, so
+                # a RULE_VERSION bump never republishes a fetch-log row differently
+                "rule_version": FETCH_LOG_RULE_VERSION,
+                "source_code": source_code,
+                "source_doc_id": None,
+                "fetch_id": ref,
+                "provider_key": r.request_key,
+                "request": json.dumps(dict(r.request), sort_keys=True),
+                "status": status if status in ("ok", "empty", "partial") else "error",
+                "payload_bytes": len(r.payload),
+                "archive_ref": ref,
+                "payload_sha256": hashlib.sha256(r.payload).hexdigest(),
+            }
+        )
+    table = pa.Table.from_pylist(rows, schema=MACRO_FETCH_LOG.schema)
+    return conform(MACRO_FETCH_LOG, table, now=now) if rows else table
+
+
+def build(
+    archive: RawArchive,
+    catalog: Catalog,
+    rules: Sequence[ReleaseRule],
+    adapters: Mapping[str, Adapter],
+    *,
+    source_code: str,
+    rule_version: int = RULE_VERSION,
+    release_calendar: Mapping[tuple[str, date], datetime] | None = None,
+    tolerance_bdays: int = 1,
+    now: datetime | None = None,
+) -> StepResult:
+    """Build observation and fetch-log tables for one source."""
+    res = StepResult("build")
+    tier_b = {
+        s.provider_key: e.tier_b_since
+        for e in catalog.entries.values()
+        for s in e.segments
+        if e.tier_b_since is not None and s.source_code == source_code
+    }
+    try:
+        out: BuildResult = build_observations(
+            archive,
+            catalog,
+            rules,
+            adapters,
+            source_code=source_code,
+            rule_version=rule_version,
+            release_calendar=release_calendar,
+            tolerance_bdays=tolerance_bdays,
+            tier_b_since=tier_b,
+            now=now,
+        )
+        log = build_fetch_log(
+            archive,
+            adapters[source_code],
+            source_code=source_code,
+            now=now,
+        )
+    except (ParseError, BatchInvalid) as exc:
+        res.findings.append(Finding("build_failed", source_code, str(exc)))
+        res.worsen("error")
+        return res
+    res.findings.extend(out.findings)
+    if any(f.code in DEGRADING for f in out.findings):
+        res.worsen("degraded")
+    res.tables = {MACRO_OBSERVATIONS.name: out.table, MACRO_FETCH_LOG.name: log}
+    res.counts = {"observations": out.table.num_rows, "fetch_log": log.num_rows}
+    return res
+
+
+def _codes(tables: Iterable[pa.Table]) -> set[str]:
+    codes: set[str] = set()
+    for t in tables:
+        if t.num_rows and "source_code" in t.column_names:
+            codes.update(pc.unique(t["source_code"]).to_pylist())
+    return codes
+
+
+def publish(
+    tables: Mapping[Contract, pa.Table],
+    *,
+    landing: Path,
+    run_id: str,
+    write: bool,
+    declared: Mapping[str, SourceInfo] | None = None,
+    published_sources: Mapping[str, SourceInfo] | None = None,
+    sources_known_at: datetime | None = None,
+    now: datetime | None = None,
+) -> StepResult:
+    """Write landing batches: one per contract and source_code, after a ``sources`` batch that
+    declares every source code present (only those differing from ``published_sources``)."""
+    res = StepResult("publish")
+    declared = dict(declared or {s.code: s for s in sources()})
+    published_sources = dict(published_sources or {})
+    codes = _codes(tables.values())
+    missing = codes - set(declared)
+    if missing:
+        res.findings.append(Finding("undeclared_source", ",".join(sorted(missing)), ""))
+        res.worsen("error")
+        return res
+    plan: list[tuple[Contract, pa.Table]] = []
+    changed = [declared[c] for c in sorted(codes) if published_sources.get(c) != declared[c]]
+    if changed:
+        plan.append(
+            (SOURCES, sources_table(changed, known_at=sources_known_at or datetime.now(UTC)))
+        )
+    for contract, table in tables.items():
+        if not table.num_rows:
+            continue
+        for code in sorted(pc.unique(table["source_code"]).to_pylist()):
+            part = table.filter(pc.equal(table["source_code"], code))
+            plan.append((contract, part))
+    for contract, part in plan:
+        key = f"{contract.table_name}"
+        res.counts[key] = res.counts.get(key, 0) + part.num_rows
+        try:
+            if write:
+                ref = write_batch(
+                    contract, part, landing_root=landing, run_id=run_id, producer=PRODUCER, now=now
+                )
+                res.batches.append(ref.batch_id)
+            else:
+                conform(contract, part, now=now)
+        except BatchInvalid as exc:
+            res.findings.append(Finding("batch_invalid", contract.name, "; ".join(exc.reasons)))
+            res.worsen("error")
+    return res
+
+
+_COMPARE = (
+    "source_code",
+    "provider_key",
+    "valid_date",
+    "rule_version",
+    "known_at",
+    "known_at_kind",
+    "known_at_basis",
+    "value",
+    "status",
+    "pit_tier",
+    "series_id",
+    "period",
+    "fetch_id",
+)
+
+
+def _rowset(t: pa.Table) -> set[tuple]:
+    t = t.select(list(_COMPARE))
+    return {tuple(r[c] for c in _COMPARE) for r in t.to_pylist()}
+
+
+def verify(rebuilt: pa.Table, store, *, source_code: str) -> StepResult:
+    """Compare a rebuild from the archive with every vintage published in the store."""
+    res = StepResult("verify")
+    rules = sorted(set(rebuilt["rule_version"].to_pylist())) or [RULE_VERSION]
+    stored = store.read_asof(
+        MACRO_OBSERVATIONS.table_name,
+        datetime.now(UTC),
+        filters={"source_code": source_code, "rule_version": rules},
+        vintages=True,
+    )
+    a, b = _rowset(rebuilt), _rowset(stored)
+    only_build, only_store = a - b, b - a
+    res.counts = {
+        "rebuilt": len(a),
+        "stored": len(b),
+        "only_rebuilt": len(only_build),
+        "only_stored": len(only_store),
+    }
+    if only_store:
+        res.findings.append(
+            Finding("store_differs", source_code, f"{len(only_store)} stored rows not rebuilt")
+        )
+        res.worsen("error")
+    if only_build:
+        res.findings.append(
+            Finding("not_published", source_code, f"{len(only_build)} rebuilt rows not in store")
+        )
+        res.worsen("degraded")
+    return res

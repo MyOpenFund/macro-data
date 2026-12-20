@@ -1,0 +1,625 @@
+"""Deterministic build: archive + catalogue + rules → contract tables (spec §6, plan Task 9).
+
+A pure function of the archive, the catalogue, the release-time rules, the release calendar and
+``now``. Rules:
+
+- One row per change: within a provider series and period, a version whose value and status equal
+  the previous emitted version's emits nothing.
+- Vintage-dated sources (ALFRED): ``known_at`` from the vintage day — the official calendar time
+  when the release calendar has the release that day; when the nearest calendar day for that
+  release (within ``match_window_days``) differs, the later of the two days is kept, and beyond
+  ``tolerance_bdays`` a ``vintage_date_mismatch`` finding is added; else the release-time rule,
+  else end of day. A value whose real-time period ends with no successor version was deleted by
+  the provider: a ``withdrawn`` row (value null) is emitted the day after.
+- FRED-MD/QD files: ``known_at`` = end of the vintage month, New York (``vintage_month_end``). A
+  revised file for a month already seen is dated at its first fetch (``collected``, ``fetch_time``).
+  A period missing from a later full vintage is ``withdrawn``.
+- Captured sources (tier B, no vintage dates): a change seen in a capture is dated at the latest
+  calendar release time of the series' release between the previous capture and this one; with
+  none, at the capture's fetch time (``collected``, ``fetch_time``), and a change to an existing
+  value adds an ``unscheduled_revision`` finding. Periods before ``tier_b_since`` are tier C:
+  ``known_at`` = the first capture that saw them (``collected``, ``backfill_fetch``).
+- ``fetch_id`` is the archive reference of the first fetch that saw the version, so reruns
+  republish identical rows. Within a period, ``known_at`` strictly increases; a version that would
+  not is moved to the end of its day, then to its fetch time.
+- A row whose ``known_at`` is still after ``now`` is held back (``held_back_future``) until a later
+  run: open-data-store refuses a known_at in the future.
+- Only complete fetches are used: a paged fetch missing a page is skipped (``incomplete_fetch``).
+"""
+
+from __future__ import annotations
+
+import bisect
+import re
+from collections import defaultdict
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import pyarrow as pa
+from open_data_store.contracts.rules import conform
+
+from macro_data.adapters.base import Adapter, ParseError
+from macro_data.archive import FetchResult, RawArchive
+from macro_data.catalog import Catalog
+from macro_data.contracts import MACRO_OBSERVATIONS, MACRO_SERIES
+from macro_data.sources import source_info
+from macro_data.timing import (
+    DEFAULT_TZ,
+    PROVIDER_TZ,
+    KnownAt,
+    ReleaseRule,
+    dates_agree,
+    end_of_day,
+    release_known_at,
+)
+
+__all__ = ["BuildResult", "Finding", "build_catalog_rows", "build_observations"]
+
+FREDMD_TZ = "America/New_York"
+VINTAGE_KINDS = {"alfred": "observations", "fredmd": "vintage"}
+DEFAULT_KIND = "observations"
+# Sources whose versions carry their own vintage day; one fetch per provider series.
+VINTAGE_DATED = frozenset({"alfred"})
+MATCH_WINDOW_DAYS = 10
+EURO_PROVIDERS = frozenset({"eurostat", "ecb", "bundesbank"})
+# Spec §17 S2 (``initial_backfill``): in a series' first ALFRED vintage, only the latest period
+# can be a first print; every earlier period was released (and possibly revised) before ALFRED
+# recorded it. Tighter than the spec's "more than one release cycle" wording: no lag to tune, and
+# a fast release (payrolls, claims) never passes a revised value off as a first print.
+
+
+@dataclass(frozen=True)
+class Finding:
+    code: str
+    provider_key: str
+    detail: str
+
+
+@dataclass
+class BuildResult:
+    table: pa.Table
+    findings: list[Finding] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class _Version:
+    """One provider value version of one period, before dedup and dating."""
+
+    period: str
+    period_start: date
+    frequency: str
+    value: float | None
+    status: str
+    order: tuple  # sort key within the period (vintage day, label, fetch time)
+    fetch_id: str
+    fetched_at: datetime
+    vintage_day: date | None = None
+    vintage_label: str | None = None
+    curve_id: str | None = None
+    tenor_months: float | None = None
+    known: KnownAt | None = None  # set when the version's time is fixed by its source
+    window_start: datetime | None = None  # previous capture of the provider series (tier B)
+
+
+def _groups(archive: RawArchive, source_code: str) -> list[tuple[str, list[FetchResult]]]:
+    """Complete fetches, as (fetch_id, pages), ordered by first fetched_at."""
+    kind = VINTAGE_KINDS.get(source_code, DEFAULT_KIND)
+    groups: dict[tuple[str, str], list[tuple[str, FetchResult]]] = defaultdict(list)
+    for ref, r in archive.iter(source_code, kind=kind):
+        gid = r.request.get("fetch_group", ref)
+        groups[(r.request_key, gid)].append((ref, r))
+    out = []
+    for (_key, _gid), pages in groups.items():
+        pages.sort(key=lambda p: (int(p[1].request.get("page", "0")), p[0]))
+        out.append((pages[0][0], [p[1] for p in pages], pages))
+    out.sort(key=lambda g: (g[2][0][1].fetched_at, g[0]))
+    return [(fid, rs) for fid, rs, _ in out]
+
+
+def _complete(pages: list[FetchResult]) -> bool:
+    expected = int(pages[0].request.get("pages", "1"))
+    seen = {int(p.request.get("page", "0")) for p in pages}
+    return seen == set(range(expected))
+
+
+def _time_of(
+    release_id: str | None,
+    day: date,
+    rules: Sequence[ReleaseRule],
+    calendar_days: Mapping[str, list[date]],
+    calendar: Mapping[tuple[str, date], datetime],
+    tolerance_bdays: int,
+    window: int,
+    key: str,
+    findings: list[Finding],
+) -> KnownAt:
+    if release_id is None:
+        return release_known_at("alfred", "vintage", day, rules)
+    provider, release = release_id.split(".", 1)
+    days = calendar_days.get(release_id, [])
+    near = [d for d in days if abs((d - day).days) <= window]
+    if near:
+        cal_day = min(near, key=lambda d: (abs((d - day).days), -d.toordinal()))
+        bcal = "target" if provider in EURO_PROVIDERS else "us_federal"
+        if not dates_agree(day, cal_day, tolerance_bdays, calendar=bcal):
+            findings.append(
+                Finding(
+                    "vintage_date_mismatch",
+                    key,
+                    f"vintage {day} vs calendar {cal_day} for {release_id}: later day kept",
+                )
+            )
+        if cal_day >= day:
+            try:
+                return release_known_at(
+                    provider, release, cal_day, rules, calendar_time=calendar[(release_id, cal_day)]
+                )
+            except ValueError as exc:  # a date-only or inconsistent calendar entry
+                findings.append(Finding("calendar_time_refused", key, str(exc)))
+                return release_known_at(provider, release, max(day, cal_day), rules)
+    return release_known_at(provider, release, day, rules)
+
+
+def _alfred_versions(
+    fid: str, pages: list[FetchResult], table: pa.Table, source_code: str
+) -> dict[tuple[str, str], list[_Version]]:
+    out: dict[tuple[str, str], list[_Version]] = defaultdict(list)
+    fetched = pages[0].fetched_at
+    by_period: dict[tuple[str, str], list[dict]] = defaultdict(list)
+    for r in table.to_pylist():
+        by_period[(r["provider_key"], r["period"])].append(r)
+    for (key, period), rows in by_period.items():
+        rows.sort(key=lambda r: r["vintage_day"])
+        for i, r in enumerate(rows):
+            out[(key, period)].append(
+                _Version(
+                    period,
+                    r["period_start"],
+                    r["frequency"],
+                    r["value"],
+                    r["status"],
+                    (r["vintage_day"],),
+                    fid,
+                    fetched,
+                    vintage_day=r["vintage_day"],
+                )
+            )
+            end = r["vintage_end"]
+            nxt = rows[i + 1]["vintage_day"] if i + 1 < len(rows) else None
+            if end is not None and (nxt is None or nxt > end + timedelta(days=1)):
+                gone = end + timedelta(days=1)
+                # a deletion is not a release: dated at the end of the day it took effect
+                eod = release_known_at(source_code, "withdrawal", gone, ())
+                out[(key, period)].append(
+                    _Version(
+                        period,
+                        r["period_start"],
+                        r["frequency"],
+                        None,
+                        "withdrawn",
+                        (gone,),
+                        fid,
+                        fetched,
+                        vintage_day=gone,
+                        known=KnownAt(eod.at, "published", "date_end_of_day"),
+                    )
+                )
+    return out
+
+
+def _union_first_seen(
+    per_fetch: list[dict[tuple[str, str], list[_Version]]], findings: list[Finding]
+) -> dict[tuple[str, str], list[_Version]]:
+    """Merge the versions of every fetch, append-only: a version keeps the first fetch that saw
+    it, and a later fetch only adds versions after the last vintage day already seen for the
+    period (a provider rewriting past history is reported, never applied, so rows already
+    published stay reproducible)."""
+    merged: dict[tuple[str, str], dict[tuple, _Version]] = defaultdict(dict)
+    for versions in per_fetch:
+        horizon = {k: max(d) for k, d in merged.items() if d}
+        for k, vs in versions.items():
+            for v in vs:
+                have = merged[k].get(v.order)
+                if have is None:
+                    if k in horizon and v.order <= horizon[k]:
+                        findings.append(
+                            Finding(
+                                "provider_history_changed",
+                                k[0],
+                                f"{k[1]} vintage {v.order[0]} appeared after later vintages; "
+                                "ignored",
+                            )
+                        )
+                        continue
+                    merged[k][v.order] = v
+                elif (have.value, have.status) != (v.value, v.status):
+                    findings.append(
+                        Finding(
+                            "provider_history_changed",
+                            k[0],
+                            f"{k[1]} vintage {v.order[0]}: {have.value} then {v.value}; "
+                            "first seen kept",
+                        )
+                    )
+    return {k: [d[o] for o in sorted(d)] for k, d in merged.items()}
+
+
+def _month_end(label: str) -> date:
+    y, m = (int(x) for x in label.split("-"))
+    return (date(y + (m == 12), m % 12 + 1, 1)) - timedelta(days=1)
+
+
+def _is_revised_file(name: str) -> bool:
+    return "rev" in re.split(r"[^a-z]+", name.lower())
+
+
+def _snapshot_versions(
+    groups: list[tuple[str, list[FetchResult], pa.Table]],
+    source_code: str,
+    findings: list[Finding],
+) -> dict[tuple[str, str], list[_Version]]:
+    """Full-vintage sources (FRED-MD/QD files, tier-B captures): diff successive snapshots.
+
+    Snapshots are ordered by the time they became known: a regular FRED-MD file at the end of
+    its vintage month; a revised file (``rev`` in its name), or a second file for a month already
+    seen, at its fetch time; a capture at its fetch time. Vintage files of a panel must all be
+    archived before its first publish: an older month archived later reorders history (``verify``
+    reports it).
+    """
+    out: dict[tuple[str, str], list[_Version]] = defaultdict(list)
+    seen_labels: set[str] = set()
+    snaps = []
+    for fid, pages, table in groups:  # groups come in fetch order
+        fetched = pages[0].fetched_at
+        by_label: dict[str | None, dict[str, dict[str, dict]]] = defaultdict(
+            lambda: defaultdict(dict)
+        )
+        for r in table.to_pylist():
+            slot = by_label[r["vintage_label"]][r["provider_key"]]
+            have = slot.get(r["period"])
+            if have is not None and have["value"] != r["value"]:
+                findings.append(
+                    Finding("duplicate_vintage_member", r["provider_key"], f"{fid} {r['period']}")
+                )
+            slot[r["period"]] = r
+        revised = _is_revised_file(pages[0].request_key)
+        for label, keys in sorted(by_label.items(), key=lambda kv: kv[0] or ""):
+            if label is None:
+                known = None
+                at = fetched
+            elif not revised and label not in seen_labels:
+                at = end_of_day(_month_end(label), FREDMD_TZ)
+                known = KnownAt(at, "published", "vintage_month_end")
+            else:
+                at = fetched
+                known = KnownAt(fetched, "collected", "fetch_time")
+                findings.append(Finding("revised_vintage_file", label, fid))
+            if label is not None and not revised:
+                seen_labels.add(label)
+            snaps.append(((at, fetched, fid, label or ""), fid, fetched, label, keys, known))
+    snaps.sort(key=lambda s: s[0])
+    previous: dict[str, dict[str, dict]] = {}
+    last_capture: dict[str, datetime] = {}
+    for order, fid, fetched, label, keys, known in snaps:
+        for key, periods in keys.items():
+            window = last_capture.get(key)
+            common = dict(
+                fetch_id=fid,
+                fetched_at=fetched,
+                order=order,
+                vintage_label=label,
+                known=known,
+                window_start=window,
+            )
+            for period, r in periods.items():
+                out[(key, period)].append(
+                    _Version(
+                        period=period,
+                        period_start=r["period_start"],
+                        frequency=r["frequency"],
+                        value=r["value"],
+                        status=r["status"],
+                        curve_id=r["curve_id"],
+                        tenor_months=r["tenor_months"],
+                        **common,
+                    )
+                )
+            for period, r in previous.get(key, {}).items():
+                if period not in periods:
+                    out[(key, period)].append(
+                        _Version(
+                            period=period,
+                            period_start=r["period_start"],
+                            frequency=r["frequency"],
+                            value=None,
+                            status="withdrawn",
+                            curve_id=r["curve_id"],
+                            tenor_months=r["tenor_months"],
+                            **common,
+                        )
+                    )
+            previous[key] = periods
+            last_capture[key] = fetched
+    return out
+
+
+def build_observations(
+    archive: RawArchive,
+    catalog: Catalog,
+    rules: Sequence[ReleaseRule],
+    adapters: Mapping[str, Adapter],
+    *,
+    source_code: str,
+    rule_version: int,
+    release_calendar: Mapping[tuple[str, date], datetime] | None = None,
+    tolerance_bdays: int = 1,
+    tier_b_since: Mapping[str, date] | None = None,
+    now: datetime | None = None,
+    match_window_days: int = MATCH_WINDOW_DAYS,
+) -> BuildResult:
+    """Rows of ``macro_observations`` for one source, from everything archived for it."""
+    now = (now or datetime.now(UTC)).astimezone(UTC)
+    calendar = dict(release_calendar or {})
+    calendar_days: dict[str, list[date]] = defaultdict(list)
+    for rid, day in sorted(calendar):
+        calendar_days[rid].append(day)
+    tier_b_since = dict(tier_b_since or {})
+    findings: list[Finding] = []
+    adapter = adapters[source_code]
+
+    parsed: list[tuple[str, list[FetchResult], pa.Table]] = []
+    unknown: set[str] = set()
+    groups = _groups(archive, source_code)
+    # A broken or incomplete answer is superseded by a later good, complete fetch of the same
+    # request (the archive is immutable); the newest answer of a request failing to parse fails
+    # the build: a format change never yields a partial table.
+    good_after: dict[str, datetime] = {}
+    attempts = []
+    for fid, pages in groups:
+        key = pages[0].request_key
+        if source_code in VINTAGE_DATED and key not in catalog.keys_for(source_code):
+            if key not in unknown:
+                unknown.add(key)
+                findings.append(Finding("unknown_series", key, f"{source_code}:{key}"))
+            continue
+        if not _complete(pages):
+            attempts.append((fid, pages, None, "incomplete_fetch"))
+            continue
+        try:
+            table = pa.concat_tables([adapter.parse(p) for p in pages])
+        except ParseError as exc:
+            attempts.append((fid, pages, None, exc))
+            continue
+        attempts.append((fid, pages, table, None))
+        good_after[key] = max(good_after.get(key, pages[0].fetched_at), pages[0].fetched_at)
+    for fid, pages, table, problem in attempts:
+        key = pages[0].request_key
+        if problem is None:
+            parsed.append((fid, pages, table))
+            continue
+        superseded = key in good_after and good_after[key] > pages[0].fetched_at
+        if problem == "incomplete_fetch":
+            if not superseded:
+                findings.append(Finding("incomplete_fetch", key, fid))
+        elif superseded:
+            findings.append(Finding("superseded_bad_payload", key, f"{fid}: {problem}"))
+        else:
+            raise problem
+
+    if source_code in VINTAGE_DATED:
+        versions = _union_first_seen(
+            [_alfred_versions(fid, pages, t, source_code) for fid, pages, t in parsed], findings
+        )
+    else:
+        versions = _snapshot_versions(parsed, source_code, findings)
+
+    first_vintage: dict[str, date] = {}
+    for (key, _period), vs in versions.items():
+        for v in vs:
+            if v.vintage_day is not None and v.status != "withdrawn":
+                first_vintage[key] = min(first_vintage.get(key, v.vintage_day), v.vintage_day)
+    # latest period present in each series' first vintage: the only possible first print there
+    first_vintage_top: dict[str, date] = {}
+    for (key, _period), vs in versions.items():
+        for v in vs:
+            if v.vintage_day is not None and v.vintage_day == first_vintage.get(key):
+                top = first_vintage_top.get(key, v.period_start)
+                first_vintage_top[key] = max(top, v.period_start)
+    rows = []
+    for (key, period), vs in sorted(versions.items()):
+        try:
+            entry = catalog.provider_series(source_code, key)
+        except KeyError:
+            if key not in unknown:
+                unknown.add(key)
+                findings.append(Finding("unknown_series", key, f"{source_code}:{key}"))
+            continue
+        since = tier_b_since.get(key)
+        last_known: datetime | None = None
+        last_state = None
+        for v in vs:
+            state = (v.value, v.status)
+            if state == last_state:
+                continue
+            tier = entry.pit_tier
+            if v.known is not None:
+                known = v.known
+            elif v.vintage_day is not None:
+                known = _time_of(
+                    entry.release_id,
+                    v.vintage_day,
+                    rules,
+                    calendar_days,
+                    calendar,
+                    tolerance_bdays,
+                    match_window_days,
+                    key,
+                    findings,
+                )
+            elif since is not None and v.period_start < since:
+                tier = "C"
+                known = KnownAt(v.fetched_at, "collected", "backfill_fetch")
+            else:
+                # only a release between the previous capture of this provider series and this
+                # one can explain the change; the first capture proves nothing earlier
+                known = None
+                if v.window_start is not None:
+                    known = _capture_time(
+                        entry.release_id, calendar, calendar_days, v.window_start, v.fetched_at
+                    )
+                if known is None:
+                    known = KnownAt(v.fetched_at, "collected", "fetch_time")
+                    if last_state is not None:
+                        findings.append(
+                            Finding("unscheduled_revision", key, f"{period} at {v.fetched_at}")
+                        )
+            if last_known is not None and known.at <= last_known:
+                known = _later_than(v, entry.release_id, rules, source_code, last_known)
+            backfill_flag = bool(
+                v.vintage_day is not None
+                and v.vintage_day == first_vintage.get(key)
+                and v.period_start < first_vintage_top[key]
+            )
+            last_state, last_known = state, known.at
+            if known.at > now:
+                findings.append(Finding("held_back_future", key, f"{period} at {known.at}"))
+                break  # later versions of this period wait too
+            rows.append(
+                {
+                    "valid_date": v.period_start,
+                    "known_at": known.at,
+                    "known_at_kind": known.kind,
+                    "known_at_basis": known.basis,
+                    "rule_version": rule_version,
+                    "source_code": source_code,
+                    "source_doc_id": None,
+                    "provider_key": key,
+                    "series_id": entry.series_id,
+                    "period": period,
+                    "frequency": v.frequency,
+                    "value": v.value,
+                    "status": v.status,
+                    "pit_tier": tier,
+                    "vintage_label": v.vintage_label,
+                    "curve_id": v.curve_id if v.curve_id is not None else entry.curve_id,
+                    "tenor_months": (
+                        v.tenor_months if v.tenor_months is not None else entry.tenor_months
+                    ),
+                    "fetch_id": v.fetch_id,
+                    "observed_at": None,
+                    "initial_backfill": backfill_flag,
+                }
+            )
+    rows.sort(key=lambda r: (r["provider_key"], r["valid_date"], r["known_at"]))
+    table = pa.Table.from_pylist(rows, schema=MACRO_OBSERVATIONS.schema)
+    if table.num_rows:
+        table = conform(MACRO_OBSERVATIONS, table, now=now)
+    return BuildResult(table, findings)
+
+
+def _later_than(
+    v: _Version,
+    release_id: str | None,
+    rules: Sequence[ReleaseRule],
+    source_code: str,
+    last_known: datetime,
+) -> KnownAt:
+    """A time for a version that would not come strictly after the previous one: its own
+    vintage day's rule time, then that day's end, then its fetch time."""
+    if v.vintage_day is not None:
+        provider, release = (release_id or "none.none").split(".", 1)
+        candidates = [
+            release_known_at(provider, release, v.vintage_day, rules),
+            release_known_at(source_code, "vintage", v.vintage_day, ()),
+        ]
+        # else the end of the day of the previous version, or of the following days
+        zone = PROVIDER_TZ.get(source_code, DEFAULT_TZ)
+        base = last_known.astimezone(ZoneInfo(zone)).date()
+        candidates += [
+            release_known_at(source_code, "vintage", base + timedelta(days=i), ()) for i in range(8)
+        ]
+        for k in candidates:
+            if k.at > last_known:
+                return k
+    return KnownAt(
+        max(v.fetched_at, last_known + timedelta(microseconds=1)), "collected", "fetch_time"
+    )
+
+
+def _capture_time(
+    release_id: str | None,
+    calendar: Mapping[tuple[str, date], datetime],
+    calendar_days: Mapping[str, list[date]],
+    after: datetime | None,
+    upto: datetime,
+) -> KnownAt | None:
+    """Latest calendar release of ``release_id`` in (after, upto], or None."""
+    if release_id is None:
+        return None
+    days = calendar_days.get(release_id, [])
+    hi = bisect.bisect_right(days, upto.date())
+    for day in reversed(days[:hi]):
+        t = calendar[(release_id, day)]
+        if t <= upto and (after is None or t > after):
+            return KnownAt(t, "published", "release_calendar")
+        if after is not None and t <= after:
+            break
+    return None
+
+
+def build_catalog_rows(
+    catalog: Catalog,
+    *,
+    valid_from: date,
+    known_at: datetime,
+    rule_version: int,
+    redistribution: Mapping[tuple[str, str], str] | None = None,
+) -> pa.Table:
+    """Rows of ``macro_series``: one per provider segment of every catalogue entry.
+
+    ``redistribution`` per provider series comes from the provider's metadata (FRED notes); a
+    series with none is ``open`` when its source declares redistribution, else ``restricted``.
+    """
+    redistribution = dict(redistribution or {})
+    rows = []
+    for e in catalog.entries.values():
+        for s in e.segments:
+            info = source_info(s.source_code)
+            default = "open" if info.redistribution is True else "restricted"
+            rows.append(
+                {
+                    "valid_date": valid_from,
+                    "known_at": known_at,
+                    "known_at_kind": "collected",
+                    "known_at_basis": "fetch_time",
+                    "rule_version": rule_version,
+                    "source_code": s.source_code,
+                    "source_doc_id": None,
+                    "provider_key": s.provider_key,
+                    "series_id": e.series_id,
+                    "title": e.title,
+                    "area": e.area,
+                    "concept": e.concept,
+                    "unit": e.unit,
+                    "scale": e.scale,
+                    "frequency": e.frequency,
+                    "seasonal_adjustment": e.seasonal_adjustment,
+                    "transform_code": e.transform_code,
+                    "pit_tier": e.pit_tier,
+                    "tier_b_since": e.tier_b_since,
+                    "release_id": e.release_id,
+                    "redistribution": redistribution.get((s.source_code, s.provider_key), default),
+                    "terms_url": info.terms_url or None,
+                    "segment_from": s.vintage_from,
+                    "segment_to": s.vintage_to,
+                    "headline_transform": e.headline_transform,
+                    "surprise_methods": ",".join(e.surprise_methods) or None,
+                    "revision_risk": e.revision_risk,
+                    "history_source": e.history_source,
+                    "first_release_source": e.first_release_source,
+                }
+            )
+    rows.sort(key=lambda r: (r["source_code"], r["provider_key"]))
+    return conform(MACRO_SERIES, pa.Table.from_pylist(rows, schema=MACRO_SERIES.schema))
