@@ -9,5 +9,11 @@
   dated provider segments; FRED/ALFRED and FRED-MD/QD adapters.
 - Deterministic vintage build, pipeline and `macro-data` CLI; point-in-time read API
   (`docs/PUBLIC_API.md`).
+- Euro area, curves and calendars (chantier 1, PR 2): SDMX-CSV adapters (ECB, Eurostat,
+  Bundesbank), ECB Real-Time Database vintages, US Treasury par and real curves, H.15 through
+  ALFRED, ECB AAA and all-issuer curves, Bundesbank 10y; curve points dated by publication rules
+  with `observed_at`; Philadelphia Fed RTDSM vintages and SPF at its official release dates;
+  BLS, BEA and Eurostat release calendars into `macro_releases`; US federal and TARGET business
+  days.
 - Contracts partitioned by `source_code`, like every open-data-store standard contract;
   `macro_surprises` carries the release `round` in its key.

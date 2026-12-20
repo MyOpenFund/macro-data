@@ -33,7 +33,14 @@ Environment (never a value in the repo): `FRED_API_KEY` (free key,
 https://fred.stlouisfed.org/docs/api/api_key.html), `MACRO_DATA_ARCHIVE` (raw archive, outside any
 git checkout), `MACRO_DATA_LANDING` (open-data-store landing zone; default: the store's own, from
 `OPEN_DATA_STORE_*`), `MACRO_DATA_REPORTS` (optional run reports), `MACRO_DATA_ADAPTERS`
-(optional allow-list, comma-separated source codes).
+(optional allow-list, comma-separated source codes), `MACRO_DATA_CONTACT_EMAIL` (optional: BLS
+serves its release calendar only to clients that identify themselves by a contact e-mail; it is
+sent to BLS only, as the User-Agent; without it BLS dates come from FRED with the 08:30 rule).
+
+Sources (`--source`): `alfred`, `fredmd`, `treasury`, `ecb`, `eurostat`, `bundesbank`, `ecb_rtd`,
+`philly_rtdsm`, `philly_spf`, and the calendars `bls_calendar`, `bea_calendar`,
+`eurostat_calendar` (their `build` writes `macro_releases`). `fetch --source treasury --keys 2025`
+fetches one year; without keys, the current year.
 
 Operator order, each a dry run unless `--write`:
 
@@ -69,6 +76,13 @@ Every choice the method does not fix is a parameter with a documented default.
 | segment divergence | median relative difference 0.005 | `series_asof(divergence_tolerance=)` | units or scale mismatch |
 | tier-C use in reads | refused | `allow_tier_c=True` | spec §6.2 |
 | rule version | 1 | `macro_data.RULE_VERSION` | bumped when a rule changes a `known_at` |
+| curve publication | Treasury d 18:00 NY; H.15 d+1 16:30 NY; ECB d+1 TARGET 12:00 Berlin; Bundesbank d+1 13:00 Berlin | `calendar/rules.toml` | spec §17 B1, fact check 2026-12-20 |
+| curve `observed_at` | 15:30 New York (Treasury) | `adapters/treasury.py` `OBSERVED_TIME` | Treasury methodology |
+| one-off closures | executive-order and mourning days | `calendar/closures.toml` | a closed day only moves a point later |
+| ECB RTD vintage time | end of the Economic Bulletin day, Berlin | `build.RTD_TZ` | vintages carry dates only |
+| RTDSM vintage day | last day of the vintage quarter's middle month, end of day New York | `adapters/philly.py` | later than the documented mid-month date |
+| SPF known_at | official News Release Date, end of day New York; rounds before 1990 Q2 left out | `adapters/philly.py` | spec §17 B2 |
+| RTD → Eurostat boundary | RTD vintages to 2026-12-31, Eurostat captures from 2027-01-01 | `catalog/ea_core.toml` | first full year of the daily job |
 
 ## Known limits
 
@@ -79,6 +93,13 @@ Every choice the method does not fix is a parameter with a documented default.
 - A provider that rewrites past ALFRED history is reported (`provider_history_changed`), never
   applied: published rows stay reproducible.
 - Adding past days to the release calendar changes `known_at` values: bump `RULE_VERSION`.
+- `macro_releases` rows from calendars are keyed by the scheduled day: calendars (BLS,
+  Eurostat) do not state the reference period, which is in `reference_period` when they do (BEA)
+  and `unstated` otherwise.
+- German inflation-linked yields are not in the Bundesbank term-structure data (per-bond real
+  yields only, `BBSSY`); a 10y real yield would be interpolated: chantier 2.
+- The euro area is EA21 since January 2026: monthly Eurostat series use `EA21`, which a future
+  enlargement replaces with a dated segment.
 
 ## Sources and notices
 

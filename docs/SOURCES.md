@@ -23,6 +23,6 @@ carry a third-party copyright (the word "Copyright" in the series notes) are mar
 | `fed_h15` | Federal Reserve H.15 | [page](https://www.federalreserve.gov/releases/h15/) | public domain | yes | none | — |
 | `cleveland_nowcast` | Cleveland Fed inflation nowcasting | [page](https://www.clevelandfed.org/indicators-and-data/inflation-nowcasting) | CC BY 4.0; cite "Inflation Nowcasting. Federal Reserve Bank of Cleveland. https://doi.org/10.26509/frbc-inflationnowcast" | yes | none | three files |
 | `nyfed_nowcast` | NY Fed Staff Nowcast | [page](https://www.newyorkfed.org/research/policy/nowcast) | NY Fed terms of use | — | none | one workbook |
-| `bls_calendar` | BLS release schedule | [page](https://www.bls.gov/schedule/) | public domain | yes | none | one file; honest User-Agent |
+| `bls_calendar` | BLS release schedule (`bls.ics`) | [page](https://www.bls.gov/schedule/) | public domain | yes | none; a contact e-mail as User-Agent (`MACRO_DATA_CONTACT_EMAIL`), as BLS asks of scripted clients | one file |
 | `bea_calendar` | BEA release schedule | [page](https://www.bea.gov/news/schedule) | public domain | yes | none | one file |
 | `macro_data` | surprises computed by this package | [repo](https://github.com/MyOpenFund/macro-data) | inputs keep their terms | — | none | — |
