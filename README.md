@@ -53,7 +53,12 @@ macro-data build --source alfred --write          # landing batches
 macro-data build --source fredmd --write
 macro-data publish --write                        # open-data-store publisher, macro tables
 macro-data verify --source alfred                 # rebuild from the archive, compare with the store
+macro-data surprises --write                      # after the backfills: macro surprises
+macro-data acceptance                             # spec §11 checks on the configured store
+macro-data daily --write                          # the daily job (the NAS image runs it on a cron)
 ```
+
+The daily job and its NAS recipe: `deploy/nas/README.md`.
 
 Exit codes: 0 ok, 3 degraded, 1 error (a usage error refused before any work included, as
 market-data), 2 argparse usage errors only. Reading: `docs/PUBLIC_API.md`.
@@ -82,6 +87,12 @@ Every choice the method does not fix is a parameter with a documented default.
 | ECB RTD vintage time | end of the Economic Bulletin day, Berlin | `build.RTD_TZ` | vintages carry dates only |
 | RTDSM vintage day | last day of the vintage quarter's middle month, end of day New York | `adapters/philly.py` | later than the documented mid-month date |
 | SPF known_at | official News Release Date, end of day New York; rounds before 1990 Q2 left out | `adapters/philly.py` | spec §17 B2 |
+| surprise `naive` | AR(p), p ≤ 4 by BIC, 10-year window, vintage just before the release | `surprises.NAIVE_V1` | spec §9 |
+| AR minimum observations | 3 target observations per parameter | `surprises.MIN_OBS_PER_PARAM` | no saturated fit on a short history |
+| `surprise_std` history | 24 past surprises | `compute_surprises(min_history=)` | spec §16 |
+| nowcast and survey sources | Cleveland Fed (CPI/PCE m/m), GDPNow (GDP), Philadelphia Fed SPF (GDP, quarterly) | `surprises.NOWCAST_FOR`, `SURVEY_FOR` | spec §9 |
+| daily run | 06:45 Europe/Paris; surprises of the last 7 days | `MACRO_DATA_DAILY_CRON`, `daily.SURPRISE_DAYS` | spec §8, §16 |
+| dump before publishing | `MACRO_DATA_BACKUP_DIR` | `publish --write` | the store's convention |
 | curve capture lag | 7 days | `build_observations(max_capture_lag_days=)` | a point first seen later than this after publication was not observed then: tier C |
 | calendar dating | schedules captured before the event only | `build.calendar_times` | a later capture never re-dates built rows |
 | RTD → Eurostat boundary | RTD vintages to 2026-12-31, Eurostat captures from 2027-01-01 | `catalog/ea_core.toml` | first full year of the daily job |
@@ -104,6 +115,10 @@ Every choice the method does not fix is a parameter with a documented default.
   cases move a row later on a rebuild (never earlier): a schedule first captured after an
   off-calendar vintage was built, or a capture imported with an old timestamp. A same-day delay
   seen only after the event is not applied (the row keeps the scheduled time).
+- A published surprise is never restated: a backfill that changes its inputs leaves it as
+  published; restating is a new `method_version`. Compute surprises after the backfills.
+- Survey surprises cover US GDP (Philadelphia Fed SPF); quarterly-average CPI and the ECB SPF are
+  not done yet. The NY Fed Staff Nowcast offers no downloadable file (deferred).
 - Eurostat news releases corrected in place are excluded (their original values are lost),
   except a correction of the component weights only: kept when the text says so explicitly and
   no rate read carries Eurostat's `rr` mark (`corrected_weights_only` in the report).
