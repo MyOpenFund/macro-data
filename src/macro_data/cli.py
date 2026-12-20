@@ -24,14 +24,17 @@ from macro_data.adapters.calendars import CalendarAdapter
 from macro_data.adapters.eurostat_releases import EurostatReleasesAdapter
 from macro_data.adapters.fred import FredAdapter
 from macro_data.adapters.fredmd import FredMdAdapter
+from macro_data.adapters.gdpnow import GdpNowArchiveAdapter
+from macro_data.adapters.nowcast_cleveland import ClevelandNowcastAdapter
 from macro_data.adapters.philly import PhillyAdapter
 from macro_data.adapters.sdmx import EcbRtdAdapter, SdmxAdapter
 from macro_data.adapters.treasury import TreasuryAdapter
 from macro_data.archive import ArchiveError, RawArchive
-from macro_data.build import build_catalog_rows
+from macro_data.build import Finding, build_catalog_rows
 from macro_data.catalog import Catalog
 from macro_data.contracts import MACRO_OBSERVATIONS, MACRO_SERIES, contracts
 from macro_data.pipeline import (
+    DEGRADING,
     StepResult,
     backfill,
     build,
@@ -49,6 +52,9 @@ from macro_data.timing import load_rules
 
 LANDING_ENV = "MACRO_DATA_LANDING"
 REPORTS_ENV = "MACRO_DATA_REPORTS"
+# Where `publish --write` dumps the catalogue before publishing (the store's convention:
+# never publish without a dump). Unset: no dump (a laptop or a test store).
+BACKUP_ENV = "MACRO_DATA_BACKUP_DIR"
 SOURCES_WITH_ADAPTER = (
     "alfred",
     "fredmd",
@@ -63,6 +69,8 @@ SOURCES_WITH_ADAPTER = (
     "bea_calendar",
     "eurostat_calendar",
     "eurostat_releases",
+    "cleveland_nowcast",
+    "atlanta_gdpnow",
 )
 CALENDARS = {"bls_calendar": "bls", "bea_calendar": "bea", "eurostat_calendar": "eurostat"}
 
@@ -87,6 +95,10 @@ def make_adapter(source_code: str, catalog: Catalog, archive: RawArchive | None 
         return CalendarAdapter(CALENDARS[source_code])
     if source_code == "eurostat_releases":
         return EurostatReleasesAdapter()
+    if source_code == "cleveland_nowcast":
+        return ClevelandNowcastAdapter()
+    if source_code == "atlanta_gdpnow":
+        return GdpNowArchiveAdapter()
     if source_code == "alfred":
         freq = {
             k: catalog.provider_series("alfred", k).frequency for k in catalog.keys_for("alfred")
@@ -184,6 +196,8 @@ def cmd_catalog_sync(args, run_id: str) -> list[StepResult]:
         rule_version=RULE_VERSION,
         redistribution=redistribution,
     )
+    if getattr(args, "if_changed", False) and _catalog_unchanged(table):
+        return [StepResult("catalog sync", counts={"unchanged": table.num_rows})]
     res = publish(
         {MACRO_SERIES: table},
         landing=_landing(),
@@ -193,6 +207,33 @@ def cmd_catalog_sync(args, run_id: str) -> list[StepResult]:
     )
     res.step = "catalog sync"
     return [res]
+
+
+_CATALOG_VOLATILE = frozenset({"valid_date", "known_at"})
+
+
+def catalog_rows_equal(new_rows: list[dict], stored_rows: list[dict]) -> bool:
+    """The catalogue rows equal the store's latest sync, apart from its date and time."""
+    if not stored_rows:
+        return False
+    latest = max(r["valid_date"] for r in stored_rows)
+    cols = sorted(set(new_rows[0]) - _CATALOG_VOLATILE) if new_rows else []
+
+    def norm(rows):
+        return sorted(tuple(str(r.get(c)) for c in cols) for r in rows)
+
+    return norm(new_rows) == norm([r for r in stored_rows if r["valid_date"] == latest])
+
+
+def _catalog_unchanged(table) -> bool:
+    from open_data_store.config import StoreConfig
+    from open_data_store.reader import Store
+
+    with Store.open(StoreConfig.from_env()) as store:
+        if not store.is_published(MACRO_SERIES.table_name):
+            return False
+        stored = store.read_asof(MACRO_SERIES.table_name, datetime.now(UTC)).to_pylist()
+    return catalog_rows_equal(table.to_pylist(), stored)
 
 
 def cmd_fetch(args, run_id: str) -> list[StepResult]:
@@ -285,6 +326,10 @@ DEFAULT_FETCH = {
         FetchRequest("spf", tuple(a.keys or ("medianlevel",))),
     ],
     # one key: the adapter fetches its calendar file(s); a request without keys fetches nothing
+    "cleveland_nowcast": lambda a, c: [
+        FetchRequest(k, (k,)) for k in (a.keys or ("month", "quarter", "year"))
+    ],
+    "atlanta_gdpnow": lambda a, c: [FetchRequest("workbook", ("workbook",))],
     "bls_calendar": lambda a, c: [FetchRequest("calendar", ("all",))],
     "bea_calendar": lambda a, c: [FetchRequest("calendar", ("all",))],
     "eurostat_calendar": lambda a, c: [FetchRequest("calendar", ("all",))],
@@ -361,6 +406,16 @@ def cmd_publish(args, run_id: str) -> list[StepResult]:
     if not args.write:
         res.counts = {"tables": len(tables)}
         return [res]
+    backup_dir = os.environ.get(BACKUP_ENV)
+    if backup_dir and not getattr(args, "skip_backup", False):
+        from macro_data.backup import BackupError, dump_catalog
+
+        try:
+            dump_catalog(cfg.catalog, Path(backup_dir))
+        except BackupError as exc:  # the store convention: never publish without a dump
+            res.findings.append(Finding("backup_failed", "pg_dump", str(exc)))
+            res.worsen("error")
+            return [res]
     rep = publish_pending(cfg, run_id=run_id, tables=tables)
     res.counts = {"exit_code": rep.exit_code}
     if rep.exit_code == 3:
@@ -383,6 +438,211 @@ def cmd_verify(args, run_id: str) -> list[StepResult]:
         raise UsageError(str(exc)) from exc
     with Store.open(cfg) as store:
         return [res, verify(res.tables[MACRO_OBSERVATIONS.name], store, source_code=args.source)]
+
+
+def cmd_surprises(args, run_id: str) -> list[StepResult]:
+    """Surprises from the store's published data; a landing batch with ``--write``."""
+    from datetime import date as _date
+
+    from open_data_store.config import StoreConfig
+    from open_data_store.reader import Store
+
+    from macro_data.contracts import MACRO_SURPRISES
+    from macro_data.surprises import compute_surprises, new_rows_only
+
+    try:
+        cfg = StoreConfig.from_env()
+    except RuntimeError as exc:
+        raise UsageError(str(exc)) from exc
+    since = _date.fromisoformat(args.since) if args.since else None
+    res = StepResult("surprises")
+    with Store.open(cfg) as store:
+        out = compute_surprises(store, full_catalog(_archive()), since=since)
+        published = (
+            store.read_asof(MACRO_SURPRISES.table_name, vintages=True)
+            if store.is_published(MACRO_SURPRISES.table_name)
+            else MACRO_SURPRISES.schema.empty_table()
+        )
+    fresh = new_rows_only(out.table, published)
+    res.counts = {"computed": out.table.num_rows, "new": fresh.num_rows}
+    out = type(out)(fresh, out.findings)
+    res.findings.extend(out.findings)
+    if any(f.code in DEGRADING for f in out.findings):
+        res.worsen("degraded")
+    if not out.table.num_rows:
+        return [res]
+    pub = publish(
+        {MACRO_SURPRISES: out.table},
+        landing=_landing(),
+        run_id=run_id,
+        write=args.write,
+        published_sources=_published_sources(),
+    )
+    return [res, pub]
+
+
+def cmd_daily(args, run_id: str) -> list[StepResult]:
+    """The daily job: every enabled source, publish, surprises, verdict, report, ntfy."""
+    from argparse import Namespace
+
+    from open_data_store.config import StoreConfig
+    from open_data_store.reader import Store
+
+    from macro_data import read as rd
+    from macro_data.adapters.calendars import CONTACT_ENV
+    from macro_data.daily import DAILY_SOURCES, NTFY_ENV, run_daily
+
+    if args.check:
+        return [_daily_check()]
+    enabled = allowed_adapters() or list(DAILY_SOURCES)
+    # The catalogue sync runs after the fetches (new FRED metadata) and before the first publish.
+    sources = [*(s for s in DAILY_SOURCES if s in enabled), "catalog"]
+
+    def run_step(source: str) -> list[StepResult]:
+        if source == "catalog":  # the store must know every catalogued series before surprises
+            return cmd_catalog_sync(Namespace(write=args.write, if_changed=True), run_id)
+        if source == "bls_calendar" and not os.environ.get(CONTACT_ENV):
+            # BLS refuses anonymous clients; without a contact the calendar is skipped, noted
+            return [
+                StepResult(
+                    "bls_calendar", findings=[Finding("skipped", CONTACT_ENV, "contact not set")]
+                )
+            ]
+        a = Namespace(source=source, write=args.write, keys=None, series_file=None, kind=None)
+        steps = cmd_fetch(a, run_id)
+        return steps + cmd_build(a, run_id)
+
+    dumped = False
+
+    def publish_store() -> StepResult:
+        # One pg_dump per run: the second publish (surprises) skips it only after a dump that
+        # succeeded; after a failed dump it dumps again, and publishes nothing if that fails.
+        nonlocal dumped
+        step = cmd_publish(Namespace(write=args.write, skip_backup=dumped), run_id)[0]
+        failed = any(f.code == "backup_failed" for f in step.findings)
+        dumped = dumped or (args.write and not failed)
+        return step
+
+    def surprises(since) -> list[StepResult]:
+        return cmd_surprises(Namespace(since=since.isoformat(), write=args.write), run_id)
+
+    try:
+        cfg = StoreConfig.from_env()
+    except RuntimeError as exc:
+        raise UsageError(str(exc)) from exc
+
+    def releases() -> list[dict]:
+        with Store.open(cfg) as store:
+            if not store.is_published("macro_releases_v1"):
+                return []
+            return store.read_asof("macro_releases_v1").to_pylist()
+
+    def first_print_days(series_id: str) -> set:
+        with Store.open(cfg) as store:
+            try:
+                rows = rd.first_release(store, series_id).to_pylist()
+            except KeyError:
+                return set()
+        return {r["known_at"].date() for r in rows}
+
+    report = run_daily(
+        datetime.now(UTC),
+        run_step=run_step,
+        publish_store=publish_store,
+        surprises=surprises,
+        releases=releases,
+        first_print_days=first_print_days,
+        sources=sources,
+        reports_dir=os.environ.get(REPORTS_ENV),
+        ntfy_url=os.environ.get(NTFY_ENV),
+        record=args.write,
+        secrets=_catalog_secrets(cfg.catalog),
+    )
+    summary = StepResult("daily", report.status)
+    summary.counts = {
+        "expected_releases": len(report.expected_releases),
+        "missing_releases": len(report.missing_releases),
+    }
+    summary.findings = [
+        Finding("missing_release", r["release_id"], r["at"]) for r in report.missing_releases
+    ]
+    return [*report.steps, summary]
+
+
+def _catalog_secrets(catalog: str) -> list[str]:
+    """The catalogue password, to strip from every text the daily run writes or sends."""
+    from macro_data.backup import BackupError, libpq_params
+
+    try:
+        pw = libpq_params(catalog).get("password")
+    except BackupError:
+        return []
+    return [pw] if pw else []
+
+
+def _daily_check() -> StepResult:
+    """Configuration check without network: archive, landing, store, keys, ntfy."""
+    import shutil
+
+    from open_data_store.config import StoreConfig
+
+    from macro_data.adapters.calendars import CONTACT_ENV
+    from macro_data.adapters.fred import KEY_ENV
+
+    res = StepResult("daily --check")
+    notes = []
+    for name in (CONTACT_ENV, "NTFY_URL", REPORTS_ENV, BACKUP_ENV):
+        if not os.environ.get(name):
+            notes.append(Finding("check", name, "not set"))
+    if not os.environ.get(KEY_ENV):  # ALFRED and FRED-MD cannot run without it
+        res.findings.append(Finding("check_failed", KEY_ENV, "not set"))
+        res.worsen("error")
+    if os.environ.get(BACKUP_ENV) and not shutil.which("pg_dump"):
+        res.findings.append(Finding("check_failed", "pg_dump", "not on PATH"))
+        res.worsen("error")
+    try:
+        cfg = StoreConfig.from_env()
+    except RuntimeError as exc:
+        from macro_data.daily import scrub
+
+        res.findings.append(Finding("check_failed", "store", scrub(str(exc))))
+        res.worsen("error")
+        cfg = None
+    if cfg is not None and os.environ.get(BACKUP_ENV):
+        from macro_data.backup import BackupError, libpq_params
+
+        try:
+            libpq_params(cfg.catalog)  # the dump needs a Postgres keyword catalogue
+        except BackupError as exc:
+            res.findings.append(Finding("check_failed", "pg_dump", str(exc)))
+            res.worsen("error")
+    _archive()
+    _landing()
+    res.findings.extend(notes)
+    res.counts = {"unset": len(notes)}
+    return res
+
+
+def cmd_acceptance(args, run_id: str) -> list[StepResult]:
+    """Spec §11 acceptance checks on the configured store; exit 1 when one fails."""
+    from open_data_store.config import StoreConfig
+    from open_data_store.reader import Store
+
+    from macro_data.acceptance import run as run_checks
+
+    try:
+        cfg = StoreConfig.from_env()
+    except RuntimeError as exc:
+        raise UsageError(str(exc)) from exc
+    with Store.open(cfg) as store:
+        checks = run_checks(store)
+    res = StepResult("acceptance")
+    for c in checks:
+        res.findings.append(Finding("passed" if c.passed else "failed", c.name, c.detail))
+        if not c.passed:
+            res.worsen("error")
+    res.counts = {"passed": sum(c.passed for c in checks), "checks": len(checks)}
+    return [res]
 
 
 def cmd_report(args, run_id: str) -> list[StepResult]:
@@ -416,6 +676,19 @@ def parser() -> argparse.ArgumentParser:
         if name == "fetch":
             sp.add_argument("--kind", choices=("observations", "meta", "release_dates"))
         sp.set_defaults(func=func, name=name)
+
+    acc = sub.add_parser("acceptance", help="spec acceptance checks on the store")
+    acc.set_defaults(func=cmd_acceptance, name="acceptance")
+
+    dly = sub.add_parser("daily", help="the daily job (fetch, build, publish, surprises)")
+    dly.add_argument("--write", action="store_true")
+    dly.add_argument("--check", action="store_true", help="check the configuration only")
+    dly.set_defaults(func=cmd_daily, name="daily")
+
+    sur = sub.add_parser("surprises", help="compute macro surprises from the store")
+    sur.add_argument("--since", help="only releases on or after this date (YYYY-MM-DD)")
+    sur.add_argument("--write", action="store_true")
+    sur.set_defaults(func=cmd_surprises, name="surprises")
 
     pub = sub.add_parser("publish", help="run the open-data-store publisher on macro tables")
     pub.add_argument("--write", action="store_true")

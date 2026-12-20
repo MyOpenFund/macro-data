@@ -15,5 +15,11 @@
   with `observed_at`; Philadelphia Fed RTDSM vintages and SPF at its official release dates;
   BLS, BEA and Eurostat release calendars into `macro_releases`; US federal and TARGET business
   days.
+- Nowcasts, surprises and the daily job (chantier 1, PR 3): Cleveland Fed inflation nowcasts and
+  the Atlanta Fed GDPNow archive before ALFRED; macro surprises (`naive` AR by BIC on the
+  pre-release vintage, `nowcast`, quarterly `survey`) with actuals inside one vintage and
+  `known_at` = the latest input; `read.surprises`; `macro-data surprises`, `daily` (verdict,
+  report, ntfy, `pg_dump` before publishing), `acceptance`; Docker image, Dockge recipe and the
+  release workflow.
 - Contracts partitioned by `source_code`, like every open-data-store standard contract;
   `macro_surprises` carries the release `round` in its key.

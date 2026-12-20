@@ -1,0 +1,315 @@
+# Cleveland Fed inflation nowcasts (plan Task 17): daily path per target period, provider
+# archive history since 2013 (history_source = provider_archive; our captures are compared with
+# it). Actual series are cross-checks only, never a surprise actual.
+
+[[series]]
+series_id = "us_nowcast_cpi_mom"
+title = "Cleveland Fed CPI nowcast, mom"
+area = "us"
+concept = "nowcast"
+unit = "percent, m/m"
+frequency = "M"
+pit_tier = "A"
+history_source = "provider_archive"
+[[series.segment]]
+source_code = "cleveland_nowcast"
+provider_key = "cleveland:cpi:mom"
+
+[[series]]
+series_id = "us_cleveland_actual_cpi_mom"
+title = "Cleveland Fed CPI actual (as charted), mom"
+area = "us"
+concept = "cross_check"
+unit = "percent, m/m"
+frequency = "M"
+pit_tier = "A"
+history_source = "provider_archive"
+[[series.segment]]
+source_code = "cleveland_nowcast"
+provider_key = "cleveland_actual:cpi:mom"
+
+[[series]]
+series_id = "us_nowcast_cpi_qoq_saar"
+title = "Cleveland Fed CPI nowcast, qoq_saar"
+area = "us"
+concept = "nowcast"
+unit = "percent, q/q SAAR"
+frequency = "Q"
+pit_tier = "A"
+history_source = "provider_archive"
+[[series.segment]]
+source_code = "cleveland_nowcast"
+provider_key = "cleveland:cpi:qoq_saar"
+
+[[series]]
+series_id = "us_cleveland_actual_cpi_qoq_saar"
+title = "Cleveland Fed CPI actual (as charted), qoq_saar"
+area = "us"
+concept = "cross_check"
+unit = "percent, q/q SAAR"
+frequency = "Q"
+pit_tier = "A"
+history_source = "provider_archive"
+[[series.segment]]
+source_code = "cleveland_nowcast"
+provider_key = "cleveland_actual:cpi:qoq_saar"
+
+[[series]]
+series_id = "us_nowcast_cpi_yoy"
+title = "Cleveland Fed CPI nowcast, yoy"
+area = "us"
+concept = "nowcast"
+unit = "percent, y/y"
+frequency = "M"
+pit_tier = "A"
+history_source = "provider_archive"
+[[series.segment]]
+source_code = "cleveland_nowcast"
+provider_key = "cleveland:cpi:yoy"
+
+[[series]]
+series_id = "us_cleveland_actual_cpi_yoy"
+title = "Cleveland Fed CPI actual (as charted), yoy"
+area = "us"
+concept = "cross_check"
+unit = "percent, y/y"
+frequency = "M"
+pit_tier = "A"
+history_source = "provider_archive"
+[[series.segment]]
+source_code = "cleveland_nowcast"
+provider_key = "cleveland_actual:cpi:yoy"
+
+[[series]]
+series_id = "us_nowcast_core_cpi_mom"
+title = "Cleveland Fed core CPI nowcast, mom"
+area = "us"
+concept = "nowcast"
+unit = "percent, m/m"
+frequency = "M"
+pit_tier = "A"
+history_source = "provider_archive"
+[[series.segment]]
+source_code = "cleveland_nowcast"
+provider_key = "cleveland:core_cpi:mom"
+
+[[series]]
+series_id = "us_cleveland_actual_core_cpi_mom"
+title = "Cleveland Fed core CPI actual (as charted), mom"
+area = "us"
+concept = "cross_check"
+unit = "percent, m/m"
+frequency = "M"
+pit_tier = "A"
+history_source = "provider_archive"
+[[series.segment]]
+source_code = "cleveland_nowcast"
+provider_key = "cleveland_actual:core_cpi:mom"
+
+[[series]]
+series_id = "us_nowcast_core_cpi_qoq_saar"
+title = "Cleveland Fed core CPI nowcast, qoq_saar"
+area = "us"
+concept = "nowcast"
+unit = "percent, q/q SAAR"
+frequency = "Q"
+pit_tier = "A"
+history_source = "provider_archive"
+[[series.segment]]
+source_code = "cleveland_nowcast"
+provider_key = "cleveland:core_cpi:qoq_saar"
+
+[[series]]
+series_id = "us_cleveland_actual_core_cpi_qoq_saar"
+title = "Cleveland Fed core CPI actual (as charted), qoq_saar"
+area = "us"
+concept = "cross_check"
+unit = "percent, q/q SAAR"
+frequency = "Q"
+pit_tier = "A"
+history_source = "provider_archive"
+[[series.segment]]
+source_code = "cleveland_nowcast"
+provider_key = "cleveland_actual:core_cpi:qoq_saar"
+
+[[series]]
+series_id = "us_nowcast_core_cpi_yoy"
+title = "Cleveland Fed core CPI nowcast, yoy"
+area = "us"
+concept = "nowcast"
+unit = "percent, y/y"
+frequency = "M"
+pit_tier = "A"
+history_source = "provider_archive"
+[[series.segment]]
+source_code = "cleveland_nowcast"
+provider_key = "cleveland:core_cpi:yoy"
+
+[[series]]
+series_id = "us_cleveland_actual_core_cpi_yoy"
+title = "Cleveland Fed core CPI actual (as charted), yoy"
+area = "us"
+concept = "cross_check"
+unit = "percent, y/y"
+frequency = "M"
+pit_tier = "A"
+history_source = "provider_archive"
+[[series.segment]]
+source_code = "cleveland_nowcast"
+provider_key = "cleveland_actual:core_cpi:yoy"
+
+[[series]]
+series_id = "us_nowcast_pce_mom"
+title = "Cleveland Fed PCE nowcast, mom"
+area = "us"
+concept = "nowcast"
+unit = "percent, m/m"
+frequency = "M"
+pit_tier = "A"
+history_source = "provider_archive"
+[[series.segment]]
+source_code = "cleveland_nowcast"
+provider_key = "cleveland:pce:mom"
+
+[[series]]
+series_id = "us_cleveland_actual_pce_mom"
+title = "Cleveland Fed PCE actual (as charted), mom"
+area = "us"
+concept = "cross_check"
+unit = "percent, m/m"
+frequency = "M"
+pit_tier = "A"
+history_source = "provider_archive"
+[[series.segment]]
+source_code = "cleveland_nowcast"
+provider_key = "cleveland_actual:pce:mom"
+
+[[series]]
+series_id = "us_nowcast_pce_qoq_saar"
+title = "Cleveland Fed PCE nowcast, qoq_saar"
+area = "us"
+concept = "nowcast"
+unit = "percent, q/q SAAR"
+frequency = "Q"
+pit_tier = "A"
+history_source = "provider_archive"
+[[series.segment]]
+source_code = "cleveland_nowcast"
+provider_key = "cleveland:pce:qoq_saar"
+
+[[series]]
+series_id = "us_cleveland_actual_pce_qoq_saar"
+title = "Cleveland Fed PCE actual (as charted), qoq_saar"
+area = "us"
+concept = "cross_check"
+unit = "percent, q/q SAAR"
+frequency = "Q"
+pit_tier = "A"
+history_source = "provider_archive"
+[[series.segment]]
+source_code = "cleveland_nowcast"
+provider_key = "cleveland_actual:pce:qoq_saar"
+
+[[series]]
+series_id = "us_nowcast_pce_yoy"
+title = "Cleveland Fed PCE nowcast, yoy"
+area = "us"
+concept = "nowcast"
+unit = "percent, y/y"
+frequency = "M"
+pit_tier = "A"
+history_source = "provider_archive"
+[[series.segment]]
+source_code = "cleveland_nowcast"
+provider_key = "cleveland:pce:yoy"
+
+[[series]]
+series_id = "us_cleveland_actual_pce_yoy"
+title = "Cleveland Fed PCE actual (as charted), yoy"
+area = "us"
+concept = "cross_check"
+unit = "percent, y/y"
+frequency = "M"
+pit_tier = "A"
+history_source = "provider_archive"
+[[series.segment]]
+source_code = "cleveland_nowcast"
+provider_key = "cleveland_actual:pce:yoy"
+
+[[series]]
+series_id = "us_nowcast_core_pce_mom"
+title = "Cleveland Fed core PCE nowcast, mom"
+area = "us"
+concept = "nowcast"
+unit = "percent, m/m"
+frequency = "M"
+pit_tier = "A"
+history_source = "provider_archive"
+[[series.segment]]
+source_code = "cleveland_nowcast"
+provider_key = "cleveland:core_pce:mom"
+
+[[series]]
+series_id = "us_cleveland_actual_core_pce_mom"
+title = "Cleveland Fed core PCE actual (as charted), mom"
+area = "us"
+concept = "cross_check"
+unit = "percent, m/m"
+frequency = "M"
+pit_tier = "A"
+history_source = "provider_archive"
+[[series.segment]]
+source_code = "cleveland_nowcast"
+provider_key = "cleveland_actual:core_pce:mom"
+
+[[series]]
+series_id = "us_nowcast_core_pce_qoq_saar"
+title = "Cleveland Fed core PCE nowcast, qoq_saar"
+area = "us"
+concept = "nowcast"
+unit = "percent, q/q SAAR"
+frequency = "Q"
+pit_tier = "A"
+history_source = "provider_archive"
+[[series.segment]]
+source_code = "cleveland_nowcast"
+provider_key = "cleveland:core_pce:qoq_saar"
+
+[[series]]
+series_id = "us_cleveland_actual_core_pce_qoq_saar"
+title = "Cleveland Fed core PCE actual (as charted), qoq_saar"
+area = "us"
+concept = "cross_check"
+unit = "percent, q/q SAAR"
+frequency = "Q"
+pit_tier = "A"
+history_source = "provider_archive"
+[[series.segment]]
+source_code = "cleveland_nowcast"
+provider_key = "cleveland_actual:core_pce:qoq_saar"
+
+[[series]]
+series_id = "us_nowcast_core_pce_yoy"
+title = "Cleveland Fed core PCE nowcast, yoy"
+area = "us"
+concept = "nowcast"
+unit = "percent, y/y"
+frequency = "M"
+pit_tier = "A"
+history_source = "provider_archive"
+[[series.segment]]
+source_code = "cleveland_nowcast"
+provider_key = "cleveland:core_pce:yoy"
+
+[[series]]
+series_id = "us_cleveland_actual_core_pce_yoy"
+title = "Cleveland Fed core PCE actual (as charted), yoy"
+area = "us"
+concept = "cross_check"
+unit = "percent, y/y"
+frequency = "M"
+pit_tier = "A"
+history_source = "provider_archive"
+[[series.segment]]
+source_code = "cleveland_nowcast"
+provider_key = "cleveland_actual:core_pce:yoy"

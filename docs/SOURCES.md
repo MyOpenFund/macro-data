@@ -22,6 +22,7 @@ carry a third-party copyright (the word "Copyright" in the series notes) are mar
 | `treasury` | US Treasury interest rate statistics | [page](https://home.treasury.gov/policy-issues/financing-the-government/interest-rate-statistics) | public domain | yes | none | one file per year |
 | `fed_h15` | Federal Reserve H.15 | [page](https://www.federalreserve.gov/releases/h15/) | public domain | yes | none | — |
 | `cleveland_nowcast` | Cleveland Fed inflation nowcasting | [page](https://www.clevelandfed.org/indicators-and-data/inflation-nowcasting) | CC BY 4.0; cite "Inflation Nowcasting. Federal Reserve Bank of Cleveland. https://doi.org/10.26509/frbc-inflationnowcast" | yes | none | three files |
+| `atlanta_gdpnow` | Atlanta Fed GDPNow archive workbook (`TrackingArchives`, real time from 2014 Q2) | [page](https://www.atlantafed.org/cqer/research/gdpnow) | public research data | — | none | one workbook, fetched rarely |
 | `nyfed_nowcast` | NY Fed Staff Nowcast | [page](https://www.newyorkfed.org/research/policy/nowcast) | NY Fed terms of use | — | none | one workbook |
 | `bls_calendar` | BLS release schedule (`bls.ics`) | [page](https://www.bls.gov/schedule/) | public domain | yes | none; a contact e-mail as User-Agent (`MACRO_DATA_CONTACT_EMAIL`), as BLS asks of scripted clients | one file |
 | `bea_calendar` | BEA release schedule | [page](https://www.bea.gov/news/schedule) | public domain | yes | none | one file |

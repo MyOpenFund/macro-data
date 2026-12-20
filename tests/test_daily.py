@@ -1,0 +1,393 @@
+from datetime import UTC, date, datetime, timedelta
+
+import httpx
+
+from macro_data.build import Finding
+from macro_data.daily import expected_releases, missing_releases, notify, run_daily
+from macro_data.pipeline import StepResult
+
+
+def utc(*a):
+    return datetime(*a, tzinfo=UTC)
+
+
+NOW = utc(2026, 12, 11, 5, 45)  # 06:45 Paris
+CPI = {
+    "release_id": "bls.cpi",
+    "round": "single",
+    "valid_date": date(2026, 12, 10),
+    "scheduled_at": utc(2026, 12, 10, 13, 30),
+    "released_at": utc(2026, 12, 10, 13, 30),
+    "series_ids": "us_cpi_core_sa_index,us_cpi_sa_index",
+}
+
+
+def run(steps=None, prints=None, releases=(CPI,), tmp=None):
+    return run_daily(
+        NOW,
+        run_step=lambda s: [steps.get(s, StepResult(s))] if steps else [StepResult(s)],
+        publish_store=lambda: StepResult("publish store"),
+        surprises=lambda since: [StepResult("surprises")],
+        releases=lambda: list(releases),
+        first_print_days=lambda sid: (prints or {}).get(sid, set()),
+        sources=("alfred", "treasury"),
+        reports_dir=tmp,
+        ntfy_url="",
+    )
+
+
+def test_verdict_ok(tmp_path):
+    r = run(prints={"us_cpi_sa_index": {date(2026, 12, 10)}}, tmp=tmp_path)
+    assert r.status == "ok" and r.missing_releases == []
+    assert len(list(tmp_path.glob("daily-*.json"))) == 1
+
+
+def test_planted_missing_release_degraded():
+    r = run(prints={})
+    assert r.status == "degraded"
+    assert r.missing_releases[0]["release_id"] == "bls.cpi"
+
+
+def test_parse_error_is_error():
+    bad = StepResult("build", "error", findings=[Finding("build_failed", "alfred", "layout")])
+    r = run(steps={"alfred": bad}, prints={"us_cpi_sa_index": {date(2026, 12, 10)}})
+    assert r.status == "error"
+
+
+def test_failing_source_does_not_stop_others():
+    seen = []
+
+    def step(source):
+        seen.append(source)
+        if source == "alfred":
+            raise RuntimeError("boom")
+        return [StepResult(source)]
+
+    r = run_daily(
+        NOW,
+        run_step=step,
+        publish_store=lambda: StepResult("p"),
+        surprises=lambda since: [],
+        releases=lambda: [],
+        first_print_days=lambda s: set(),
+        sources=("alfred", "treasury"),
+        ntfy_url="",
+    )
+    assert seen == ["alfred", "treasury"] and r.status == "error"
+
+
+def test_expected_window_is_last_24_hours():
+    old = dict(CPI, released_at=utc(2026, 12, 9, 13, 30))
+    future = dict(CPI, released_at=None, scheduled_at=utc(2026, 12, 12, 13, 30))
+    got = expected_releases([CPI, old, future], utc(2026, 12, 10, 5, 45), NOW)
+    assert [g["at"] for g in got] == [CPI["released_at"].isoformat()]
+    assert missing_releases(got, lambda s: set()) == got
+
+
+def test_notify_on_degraded_only():
+    sent = []
+
+    def handler(req):
+        sent.append(req.content.decode())
+        return httpx.Response(200)
+
+    r = run(prints={})
+    assert notify(r, "https://ntfy.example/topic", transport=httpx.MockTransport(handler))
+    assert "degraded" in sent[0]
+    ok = run(prints={"us_cpi_sa_index": {date(2026, 12, 10)}})
+    assert not notify(ok, "https://ntfy.example/topic", transport=httpx.MockTransport(handler))
+
+
+def test_unreachable_store_still_reports_and_hides_the_password(tmp_path):
+    def down():
+        raise RuntimeError(
+            "IO Error: unable to connect: postgres:dbname=lake host=catalog password=s3cret x"
+        )
+
+    sent = []
+
+    def handler(req):
+        sent.append(req.content.decode())
+        return httpx.Response(200)
+
+    r = run_daily(
+        NOW,
+        run_step=lambda s: [StepResult("fetch")],
+        publish_store=down,
+        surprises=lambda since: [StepResult("surprises")],
+        releases=down,
+        first_print_days=lambda s: set(),
+        sources=("alfred",),
+        reports_dir=tmp_path,
+        ntfy_url="",
+    )
+    assert r.status == "error"
+    text = next(tmp_path.glob("daily-*.json")).read_text()
+    assert "s3cret" not in text and "password=***" in text
+    assert notify(r, "https://ntfy.example/t", transport=httpx.MockTransport(handler))
+    assert "s3cret" not in sent[0]
+
+
+def test_scrub():
+    from macro_data.daily import scrub
+
+    assert scrub("host=x password='a b' user=u") == "host=x password=*** user=u"
+    assert scrub("api_key=abc&x=1") == "api_key=***"
+    # DuckDB echoes the ATTACH string with doubled quotes
+    assert (
+        scrub("ATTACH 'postgres:password=''my pw'' host=nas'")
+        == "ATTACH 'postgres:password=*** host=nas'"
+    )
+    assert scrub('password="my pw" host=nas') == "password=*** host=nas"
+    assert scrub(r"password='a\'b c' host=nas") == "password=*** host=nas"
+    assert scrub("postgresql://lake:hunter2@nas:5432/db") == "postgresql://lake:***@nas:5432/db"
+    assert scrub("Authorization: Bearer abcdefghij.klmnopq") == "Authorization: Bearer ***"
+    assert scrub("password: x1 more") == "password: *** more"
+    # the known secret, whatever surrounds it
+    assert scrub("failed for 'weird pw#1' at host", ["weird pw#1"]) == "failed for '***' at host"
+
+
+def test_step_names_carry_the_source():
+    r = run(prints={"us_cpi_sa_index": {date(2026, 12, 10)}})
+    assert [s.step for s in r.steps][:2] == ["alfred", "treasury"]
+    r = run_daily(
+        NOW,
+        run_step=lambda s: [StepResult("fetch"), StepResult("build")],
+        publish_store=lambda: StepResult("publish store"),
+        surprises=lambda since: [],
+        releases=lambda: [],
+        first_print_days=lambda s: set(),
+        sources=("ecb",),
+        ntfy_url="",
+    )
+    assert [s.step for s in r.steps][:2] == ["ecb: fetch", "ecb: build"]
+
+
+def test_revision_rounds_are_not_checked_for_a_first_print():
+    gdp = {
+        "release_id": "bea.gdp",
+        "round": "second",
+        "valid_date": date(2026, 12, 10),
+        "released_at": utc(2026, 12, 10, 13, 30),
+        "series_ids": "us_gdp_real",
+    }
+    hicp_final = dict(gdp, release_id="eurostat.hicp", round="final", series_ids="ea_hicp_yoy")
+    ea_flash = dict(gdp, release_id="eurostat.gdp", round="flash", series_ids="ea_gdp_qoq")
+    hicp_flash = dict(hicp_final, round="flash")
+    got = expected_releases([gdp, hicp_final, ea_flash, hicp_flash], utc(2026, 12, 10), NOW)
+    missing = missing_releases(got, lambda s: set())
+    assert [(m["release_id"], m["round"]) for m in missing] == [("eurostat.hicp", "flash")]
+
+
+def test_old_degrading_findings_are_not_degraded_again(tmp_path):
+    old = Finding("unscheduled_revision", "CPIAUCSL", "2019-03-01")
+    stale = StepResult("build", "degraded", findings=[old])
+    prints = {"us_cpi_sa_index": {date(2026, 12, 10)}}
+    first = run(steps={"alfred": stale}, prints=prints, tmp=tmp_path)
+    assert first.status == "degraded"  # first seen
+    again = run_daily(
+        NOW + timedelta(days=1),
+        run_step=lambda s: [StepResult("build", "degraded", findings=[old])],
+        publish_store=lambda: StepResult("publish store"),
+        surprises=lambda since: [],
+        releases=lambda: [],
+        first_print_days=lambda s: set(),
+        sources=("alfred",),
+        reports_dir=tmp_path,
+        ntfy_url="",
+    )
+    assert again.status == "ok"  # the same finding, already reported yesterday
+    new = Finding("unscheduled_revision", "CPIAUCSL", "2026-11-01")
+    later = run_daily(
+        NOW + timedelta(days=2),
+        run_step=lambda s: [StepResult("build", "degraded", findings=[old, new])],
+        publish_store=lambda: StepResult("publish store"),
+        surprises=lambda since: [],
+        releases=lambda: [],
+        first_print_days=lambda s: set(),
+        sources=("alfred",),
+        reports_dir=tmp_path,
+        ntfy_url="",
+    )
+    assert later.status == "degraded"
+
+
+def test_publisher_degraded_without_findings_stays_degraded():
+    r = run_daily(
+        NOW,
+        run_step=lambda s: [StepResult(s)],
+        publish_store=lambda: StepResult("publish store", "degraded"),
+        surprises=lambda since: [],
+        releases=lambda: [],
+        first_print_days=lambda s: set(),
+        sources=("alfred",),
+        ntfy_url="",
+    )
+    assert r.status == "degraded"
+
+
+def test_skipped_days_are_caught_up(tmp_path):
+    prints = {"us_cpi_sa_index": {date(2026, 12, 10)}}
+    run(prints=prints, tmp=tmp_path)  # a run on 12-11
+    late = dict(CPI, release_id="bls.ppi", released_at=utc(2026, 12, 12, 13, 30))
+    r = run_daily(
+        NOW + timedelta(days=3),  # 12-12 and 12-13 runs skipped
+        run_step=lambda s: [StepResult(s)],
+        publish_store=lambda: StepResult("p"),
+        surprises=lambda since: [],
+        releases=lambda: [late],
+        first_print_days=lambda s: set(),
+        sources=(),
+        reports_dir=tmp_path,
+        ntfy_url="",
+    )
+    assert [m["release_id"] for m in r.missing_releases] == ["bls.ppi"]
+
+
+def test_notify_non_2xx_is_a_failure():
+    r = run(prints={})
+    assert not notify(
+        r, "https://ntfy.example/t", transport=httpx.MockTransport(lambda q: httpx.Response(403))
+    )
+    assert r.steps[-1].findings[0].code == "ntfy_failed"
+
+
+def _quiet(now, tmp, releases=lambda: [], steps=lambda s: [StepResult(s)], ntfy=""):
+    return run_daily(
+        now,
+        run_step=steps,
+        publish_store=lambda: StepResult("publish store"),
+        surprises=lambda since: [],
+        releases=releases,
+        first_print_days=lambda s: set(),
+        sources=("alfred",),
+        reports_dir=tmp,
+        ntfy_url=ntfy,
+    )
+
+
+def test_a_day_whose_releases_failed_is_checked_the_next_day(tmp_path):
+    _quiet(NOW, tmp_path)  # 12-11: checked
+
+    def down():
+        raise RuntimeError("store down")
+
+    day2 = _quiet(NOW + timedelta(days=1), tmp_path, releases=down)
+    assert day2.status == "error" and day2.releases_checked_until is None
+    missed = dict(CPI, released_at=utc(2026, 12, 11, 13, 30))  # between the 12-11 and 12-12 runs
+    day3 = _quiet(NOW + timedelta(days=2), tmp_path, releases=lambda: [missed])
+    assert [m["release_id"] for m in day3.missing_releases] == ["bls.cpi"]
+
+
+def test_catch_up_is_capped(tmp_path):
+    _quiet(NOW, tmp_path)
+    old = dict(CPI, released_at=NOW + timedelta(days=1))
+    r = _quiet(NOW + timedelta(days=30), tmp_path, releases=lambda: [old])
+    assert r.missing_releases == []  # beyond max_catch_up_days (7)
+
+
+def test_unannounced_findings_are_reported_again(tmp_path):
+    f = Finding("unscheduled_revision", "CPIAUCSL", "2026-11-01")
+    steps = lambda s: [StepResult("build", "degraded", findings=[f])]  # noqa: E731
+    fail = httpx.MockTransport(lambda q: httpx.Response(500))
+    real = httpx.Client
+
+    import macro_data.daily as d
+
+    class Failing(real):
+        def __init__(self, *a, **k):
+            k["transport"] = fail
+            super().__init__(*a, **k)
+
+    d.httpx.Client = Failing
+    try:
+        first = _quiet(NOW, tmp_path, steps=steps, ntfy="https://ntfy.example/t")
+    finally:
+        d.httpx.Client = real
+    assert first.status == "degraded" and not first.announced
+    again = _quiet(NOW + timedelta(days=1), tmp_path, steps=steps)
+    assert again.status == "degraded"  # never announced: still new
+    third = _quiet(NOW + timedelta(days=2), tmp_path, steps=steps)
+    assert third.status == "ok"  # announced (no ntfy configured) the day before
+
+
+def test_dry_run_reports_anchor_nothing(tmp_path):
+    f = Finding("unscheduled_revision", "CPIAUCSL", "2026-11-01")
+    steps = lambda s: [StepResult("build", "degraded", findings=[f])]  # noqa: E731
+    run_daily(
+        NOW,
+        run_step=steps,
+        publish_store=lambda: StepResult("p"),
+        surprises=lambda since: [],
+        releases=lambda: [],
+        first_print_days=lambda s: set(),
+        sources=("alfred",),
+        reports_dir=tmp_path,
+        ntfy_url="",
+        record=False,
+    )
+    assert _quiet(NOW + timedelta(hours=1), tmp_path, steps=steps).status == "degraded"
+
+
+def test_damaged_reports_are_skipped(tmp_path):
+    (tmp_path / "daily-20261210T000000Z.json").write_text("[1, 2]")
+    (tmp_path / "daily-20261210T010000Z.json").write_text('{"started_at": "2026-12-10T01:00:00"}')
+    (tmp_path / "daily-20261210T020000Z.json").write_text("{not json")
+    assert _quiet(NOW, tmp_path).status == "ok"
+
+
+def test_secrets_never_leave_the_run(tmp_path):
+    def step(source):
+        return [StepResult("build", "error", findings=[Finding("x", "y", "pw is s3cr3t-v")])]
+
+    r = run_daily(
+        NOW,
+        run_step=step,
+        publish_store=lambda: StepResult("p"),
+        surprises=lambda since: [],
+        releases=lambda: [],
+        first_print_days=lambda s: set(),
+        sources=("alfred",),
+        reports_dir=tmp_path,
+        ntfy_url="",
+        secrets=["s3cr3t-v"],
+    )
+    assert "s3cr3t-v" not in next(tmp_path.glob("daily-*.json")).read_text()
+    assert r.steps[0].findings[0].detail == "pw is ***"
+
+
+class _Failing(httpx.Client):
+    def __init__(self, *a, **k):
+        k["transport"] = httpx.MockTransport(lambda q: httpx.Response(500))
+        super().__init__(*a, **k)
+
+
+def test_unannounced_missing_release_is_checked_again(tmp_path, monkeypatch):
+    import macro_data.daily as d
+
+    monkeypatch.setattr(d.httpx, "Client", _Failing)
+    first = _quiet(NOW, tmp_path, releases=lambda: [CPI], ntfy="https://ntfy.example/t")
+    assert first.missing_releases and not first.announced
+    monkeypatch.undo()
+    again = _quiet(NOW + timedelta(days=1), tmp_path, releases=lambda: [CPI])
+    assert [m["release_id"] for m in again.missing_releases] == ["bls.cpi"]
+
+
+def test_state_findings_degrade_every_day(tmp_path):
+    f = Finding("series_not_in_store", "us_gdpnow", "unknown series_id")
+    steps = lambda s: [StepResult("surprises", "degraded", findings=[f])]  # noqa: E731
+    for day in range(3):
+        assert _quiet(NOW + timedelta(days=day), tmp_path, steps=steps).status == "degraded"
+
+
+def test_scrub_is_bounded_and_spares_prose():
+    import time
+
+    from macro_data.daily import scrub
+
+    t = time.monotonic()
+    scrub("a." * 50000)
+    assert time.monotonic() - t < 1
+    assert scrub("basic check failed") == "basic check failed"
+    assert scrub("Authorization: Bearer abcdefghijklmnop.qr") == "Authorization: Bearer ***"
+    assert scrub("postgresql://u:p@ss/w@nas/db") == "postgresql://u:***@nas/db"

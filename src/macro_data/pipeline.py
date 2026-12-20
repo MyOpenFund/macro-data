@@ -78,6 +78,8 @@ DEGRADING = frozenset(
         "duplicate_vintage_member",
         "unreadable_release",
         "calendar_no_mapped_event",
+        "catalog_not_published",
+        "series_not_in_store",
     }
 )
 

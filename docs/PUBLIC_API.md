@@ -17,7 +17,7 @@ timezone-aware; a naive datetime raises `ValueError`.
 | `vintage_matrix` | `(store, series_id, start, end, *, as_of=None)` | column `period`, then one column per vintage date in `[start, end]` (provider zone) |
 | `releases` | `(store, start, end, *, source_code=None, as_of=None)` | `macro_releases` rows with a reference period starting in `[start, end]` |
 | `catalog` | `(store, *, as_of=None, **filters)` | `macro_series` rows |
-| `surprises` | `(store, *, series_id=None, release_id=None, method, as_of)` | reserved: arrives with the surprise models |
+| `surprises` | `(store, *, series_id=None, release_id=None, method, as_of)` | `macro_surprises` rows known at `as_of`, of the highest rule version published |
 | `known_at_kind_effective` | `(basis) -> "published" \| "estimated" \| "collected"` | the spec's three-way kind for a `known_at_basis` (spec §17 S7) |
 | `SegmentDivergence` | warning class | two providers of one series disagree on common periods |
 | `TierCWarning` | warning class | the result holds tier-C (latest-only) values |
@@ -65,5 +65,6 @@ spec's `estimated` kind maps `ESTIMATED_BASES` to it.
 
 ## Command line
 
-`macro-data catalog sync | fetch | backfill | build | publish | verify | report`; dry run unless
+`macro-data catalog sync | fetch | backfill | build | publish | verify | report | surprises |
+acceptance | daily`; dry run unless
 `--write`; exit codes 0 ok, 3 degraded, 1 error (usage errors refused before any work included), 2 argparse usage errors.

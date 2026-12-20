@@ -141,6 +141,12 @@ def sources() -> list[SourceInfo]:
             public_display=True,
         ),
         SourceInfo(
+            code="atlanta_gdpnow",
+            licence="Federal Reserve Bank of Atlanta public research data",
+            terms_url="https://www.atlantafed.org/cqer/research/gdpnow",
+            attribution="GDPNow, Federal Reserve Bank of Atlanta",
+        ),
+        SourceInfo(
             code="nyfed_nowcast",
             licence="Federal Reserve Bank of New York terms of use",
             terms_url="https://www.newyorkfed.org/research/policy/nowcast",

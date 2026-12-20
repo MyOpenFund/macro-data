@@ -167,6 +167,11 @@ _REVISION = re.compile(
     r"|\b(?:corrigendum|erratum)\b[^.]*\.?",
     re.I,
 )
+NOTICE_WINDOW = 300  # characters searched around a correction notice for a weights-only statement
+_WEIGHTS_ONLY = re.compile(
+    r"[^.]*\bweights?\b[^.]*\bcorrect\w*[^.]*\.|[^.]*\bcorrect\w*[^.]*\bweights?\b[^.]*\.",
+    re.I,
+)
 _DOC_DAY = re.compile(rf"^\d+/\d{{4}}\s*[-\u2013]\s*(\d{{1,2}})\s+({_MONTH_RX})\s+(\d{{4}})", re.I)
 _MON = r"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sept?|Oct|Nov|Dec)"
 _MONTH_LABEL = re.compile(rf"({_MON})\.?\s+(\d{{4}}|\d{{2}})\b")
@@ -400,7 +405,9 @@ def _doc_day(lines: list[str]) -> date:
 # --- HICP flash ---------------------------------------------------------------------------
 
 
-def _hicp(lines: list[str], flat: str, start: date) -> dict[str, float]:
+def _hicp(lines: list[str], flat: str, start: date) -> tuple[dict[str, float], set[str]]:
+    """Headline and core rates of the reference month, and the keys whose rate token carries
+    Eurostat's ``rr`` mark (revised due to error correction)."""
     sentence = _HICP_SENTENCE.search(flat)
     anchor = next(
         (i for i, ln in enumerate(lines) if "annual inflation and its components" in ln.lower()),
@@ -423,6 +430,7 @@ def _hicp(lines: list[str], flat: str, start: date) -> dict[str, float]:
         raise ParseError(f"HICP flash: table ends at {last_mon} {last_year}, release is {start}")
     monthly_rate = len(labels) >= 2 and labels[-1] == labels[-2]
     out = {}
+    corrected: set[str] = set()
     for key, rx in _HICP_ROWS.items():
         found = None
         for ln in lines[hi + 1 : hi + 16]:
@@ -434,10 +442,13 @@ def _hicp(lines: list[str], flat: str, start: date) -> dict[str, float]:
             raise ParseError(f"HICP flash: no row for {key}")
         if len(found) != len(labels) + 1:  # weight + one value per header column
             raise ParseError(f"HICP flash: {key} has {len(found)} values for {len(labels)} columns")
-        out[key] = _number(found[-2] if monthly_rate else found[-1], key)
+        token = found[-2] if monthly_rate else found[-1]
+        if token.endswith("rr"):
+            corrected.add(key)
+        out[key] = _number(token, key)
     if sentence is None or abs(float(sentence.group(1)) - out["hicp_flash:headline"]) > 1e-9:
         raise ParseError("HICP flash: table headline differs from the lead sentence")
-    return out
+    return out, corrected
 
 
 # --- GDP flash ----------------------------------------------------------------------------
@@ -518,6 +529,8 @@ class Release:
     period: str
     rows: list[dict] = field(default_factory=list)
     revision_notice: str | None = None
+    # "revised_in_place" (values not emitted) or "corrected_weights_only" (values kept)
+    revision_kind: str | None = None
 
 
 def read_release(code: str, text: str, published: datetime | None = None) -> Release:
@@ -533,15 +546,29 @@ def read_release(code: str, text: str, published: datetime | None = None) -> Rel
         rtype = "hicp_flash"
         if freq != "M":
             raise ParseError(f"{code}: HICP flash without a reference month")
-        values = _hicp(lines, flat, start)
+        values, corrected = _hicp(lines, flat, start)
     elif (m := _GDP_FLASH.search(flat)) and re.search(r"\bGDP\b", flat):
         rtype = "gdp_preliminary_flash" if m.group(1) else "gdp_flash"
         if freq != "Q":
             raise ParseError(f"{code}: GDP flash without a reference quarter")
         values = _gdp(lines, flat, start, label)
+        corrected = set(values)  # GDP tables carry no weights: any correction excludes
     else:
         raise ParseError(f"{code}: not an HICP or GDP flash release (or its wording changed)")
     notice = _REVISION.search(flat)
+    # Only the text around the notice: a methodological note elsewhere that mentions weights
+    # does not make a correction weights-only.
+    weights = (
+        _WEIGHTS_ONLY.search(
+            flat, max(0, notice.start() - NOTICE_WINDOW), notice.end() + NOTICE_WINDOW
+        )
+        if notice
+        else None
+    )
+    # Marc's rule (2026-12-20): a correction of the component weights only keeps the release's
+    # values, when the text says so explicitly AND no rate read here carries the `rr` mark;
+    # any other correction in place excludes the release (its original values are lost).
+    weights_only = bool(rtype == "hicp_flash" and weights and not corrected)
     rows = [
         {
             "source_code": SOURCE,
@@ -565,8 +592,15 @@ def read_release(code: str, text: str, published: datetime | None = None) -> Rel
         release_type=rtype,
         release_day=day,
         period=label,
-        rows=[] if notice else rows,
-        revision_notice=notice.group(0).strip()[:500] if notice else None,
+        rows=rows if (not notice or weights_only) else [],
+        revision_notice=(
+            (weights.group(0) if weights_only else notice.group(0)).strip()[:500]
+            if notice
+            else None
+        ),
+        revision_kind=(
+            None if not notice else "corrected_weights_only" if weights_only else "revised_in_place"
+        ),
     )
 
 
@@ -674,7 +708,8 @@ class EurostatReleasesAdapter:
         return pa.Table.from_pylist(release.rows, schema=RAW_OBS_SCHEMA)
 
     def parse_flags(self, result: FetchResult) -> pa.Table:
-        """Releases revised in place (their values are not emitted by ``parse``)."""
+        """Corrections stated in a release: ``revised_in_place`` (values not emitted by
+        ``parse``) or ``corrected_weights_only`` (values kept)."""
         rows = []
         if result.kind != "index":
             release = self.read(result)
@@ -684,7 +719,7 @@ class EurostatReleasesAdapter:
                         "source_code": SOURCE,
                         "release_code": release.code,
                         "release_day": release.release_day,
-                        "flag": "revised_in_place",
+                        "flag": release.revision_kind,
                         "detail": release.revision_notice,
                     }
                 )

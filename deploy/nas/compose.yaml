@@ -1,0 +1,37 @@
+# macro-data daily job: one container, supercronic inside, next to the open-data-store stack.
+# Every value comes from .env (see .env.example); no host path, account or secret in this file.
+# Check or manual run: in Dockge, open the daily container's terminal: macro-data daily --check
+services:
+  daily:
+    image: ghcr.io/myopenfund/macro-data:${MACRO_DATA_IMAGE_TAG:-main}
+    restart: unless-stopped
+    user: ${UID_GID:?set}
+    read_only: true
+    tmpfs:
+      - /tmp:exec
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      HOME: /tmp
+      TZ: Europe/Paris
+      MACRO_DATA_DAILY_CRON: ${MACRO_DATA_DAILY_CRON:-45 6 * * *}
+      OPEN_DATA_STORE_DATA_ROOT: /data
+      OPEN_DATA_STORE_CATALOG: "postgres:dbname=${OPEN_DATA_STORE_CATALOG_DB:?set} host=catalog user=lake_publisher password=${OPEN_DATA_STORE_PUBLISHER_PASSWORD:?set}"
+      MACRO_DATA_ARCHIVE: /private/archive
+      MACRO_DATA_REPORTS: /private/reports
+      MACRO_DATA_BACKUP_DIR: /data/backups
+      MACRO_DATA_ADAPTERS: ${MACRO_DATA_ADAPTERS:-}
+      FRED_API_KEY: ${FRED_API_KEY:?set}
+      MACRO_DATA_CONTACT_EMAIL: ${MACRO_DATA_CONTACT_EMAIL:-}
+      NTFY_URL: ${NTFY_URL:-}
+    volumes:
+      - ${STORE_HOST_DIR:?set}:/data
+      - ${PRIVATE_HOST_DIR:?set}:/private
+    networks:
+      - open-data-store_default
+
+networks:
+  open-data-store_default:
+    external: true
