@@ -9,7 +9,7 @@ surprises are recomputed for the releases of the last ``surprise_days`` days and
 Verdict:
 - ``error``: an adapter failed (HTTP, missing key, a layout change), a build failed, a batch was
   refused or the publisher failed;
-- ``degraded``: a first-print round released since the previous run (``macro_releases``; at
+- ``degraded``: a first-print round released since the last recorded run (``macro_releases``; at
   least the last 24 hours, at most 7 days back) has no first print in the store on its day, or
   a degrading finding (an unscheduled revision, a vintage-date mismatch…) that the previous
   report did not already carry (the build re-reads the whole archive every day);
@@ -73,11 +73,21 @@ class DailyReport:
     steps: list[StepResult] = field(default_factory=list)
     expected_releases: list[dict] = field(default_factory=list)
     missing_releases: list[dict] = field(default_factory=list)
+    # Anchors of the next run: a dry run anchors nothing; ``releases_checked_until`` is set only
+    # when the releases were read; ``announced`` when the outcome reached ntfy or needed not.
+    recorded: bool = True
+    releases_checked_until: datetime | None = None
+    announced: bool = False
 
     def to_dict(self) -> dict:
         return {
             "version": __version__,
             "started_at": self.started_at.isoformat(),
+            "recorded": self.recorded,
+            "releases_checked_until": (
+                self.releases_checked_until.isoformat() if self.releases_checked_until else None
+            ),
+            "announced": self.announced,
             "status": self.status,
             "steps": [s.to_dict() for s in self.steps],
             "expected_releases": self.expected_releases,
@@ -127,18 +137,14 @@ def missing_releases(
 
 
 def verdict(
-    steps: Sequence[StepResult], missing: Sequence[dict], previous: Mapping | None = None
+    steps: Sequence[StepResult], missing: Sequence[dict], seen: set | frozenset = frozenset()
 ) -> str:
     """``error`` on any failed step; ``degraded`` on a missing release or a degrading finding
-    absent from the previous report; else ``ok``."""
+    not in ``seen`` (the findings of recent announced runs); else ``ok``."""
     if any(s.status == "error" for s in steps):
         return "error"
     if missing:
         return "degraded"
-    seen = set()
-    for step in (previous or {}).get("steps", []):
-        for f in step.get("findings", []):
-            seen.add((f.get("code"), f.get("provider_key"), f.get("detail")))
     for s in steps:
         degrading = [f for f in s.findings if f.code in DEGRADING]
         if s.status == "degraded" and not degrading:
@@ -195,26 +201,31 @@ def run_daily(
     reports_dir: Path | str | None = None,
     ntfy_url: str | None = None,
     max_catch_up_days: int = 7,
+    record: bool = True,
+    secrets: Sequence[str] = (),
 ) -> DailyReport:
     """Run the daily steps through injected callables (the CLI wires them to the real
     pipeline; tests use fakes). No stage stops the others or the report: any exception becomes
     an ``error`` step whose text is scrubbed of credentials; the report is always written and
     ntfy always considered.
 
-    Releases are checked since the previous run (the last report in ``reports_dir``, at most
-    ``max_catch_up_days`` back), so a skipped day is caught up. A degrading finding counts only
-    when it was not in the previous report: the build reads the whole archive and re-emits
-    historical findings every day."""
+    Releases are checked since the last recorded run that read them (at most
+    ``max_catch_up_days`` back), so a skipped or failed day is caught up. A degrading finding
+    counts only when no recorded, announced run of that window carried it: the build reads the
+    whole archive and re-emits historical findings every day. ``record=False`` (a dry run) writes
+    its report but anchors nothing. ``secrets`` (the catalogue password) are replaced in every
+    finding text, beside the pattern-based ``scrub``."""
     now = now.astimezone(UTC)
-    report = DailyReport(started_at=now)
-    previous = _previous_report(reports_dir)
+    report = DailyReport(started_at=now, recorded=record)
+    floor = now - timedelta(days=max_catch_up_days)
+    anchor, seen = _history(reports_dir, floor)
 
     def guarded(name: str, fn, *args):
         try:
             return fn(*args)
         except Exception as exc:  # noqa: BLE001 - a stage never stops the run; reported
             report.steps.append(
-                StepResult(name, "error", findings=[Finding("step_failed", name, scrub(str(exc)))])
+                StepResult(name, "error", findings=[Finding("step_failed", name, str(exc))])
             )
             return None
 
@@ -234,41 +245,79 @@ def run_daily(
         if published is not None:
             report.steps.append(published)
     since = now - timedelta(days=1)
-    if previous is not None:
-        since = max(min(previous["started_at"], since), now - timedelta(days=max_catch_up_days))
-    rows = guarded("releases", releases) or []
-    report.expected_releases = expected_releases(rows, since, now)
-    try:
-        report.missing_releases = missing_releases(report.expected_releases, first_print_days)
-    except Exception as exc:  # noqa: BLE001
-        report.steps.append(
-            StepResult(
-                "releases", "error", findings=[Finding("step_failed", "releases", scrub(str(exc)))]
+    if anchor is not None:
+        since = max(min(anchor, since), floor)
+    rows = guarded("releases", releases)
+    if rows is not None:
+        report.expected_releases = expected_releases(rows, since, now)
+        try:
+            report.missing_releases = missing_releases(report.expected_releases, first_print_days)
+            report.releases_checked_until = now
+        except Exception as exc:  # noqa: BLE001
+            report.steps.append(
+                StepResult(
+                    "releases", "error", findings=[Finding("step_failed", "releases", str(exc))]
+                )
             )
-        )
-    report.status = verdict(report.steps, report.missing_releases, previous)
-    notify(report, ntfy_url if ntfy_url is not None else os.environ.get(NTFY_ENV))
+    for s in report.steps:  # every text that leaves the run: report, ntfy, stdout
+        s.findings = [Finding(f.code, f.provider_key, scrub(f.detail, secrets)) for f in s.findings]
+    report.status = verdict(report.steps, report.missing_releases, seen)
+    url = ntfy_url if ntfy_url is not None else os.environ.get(NTFY_ENV)
+    report.announced = report.status == "ok" or not url or notify(report, url)
     write_report(report, reports_dir)
     return report
 
 
-_SECRET = re.compile(r"(?i)(password|passwd|api_key|token)\s*=\s*('[^']*'|\S+)")
+_SECRET = re.compile(
+    r"""(?ix)
+    (?P<k>password|passwd|pwd|api_key|apikey|token|secret)(?P<sep>\s*[=:]\s*)
+    (?:''(?:[^']|'(?!'))*''|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|\S+)
+    """
+)
+_USERINFO = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://[^/\s:@]*):[^/\s@]*@")
+_BEARER = re.compile(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]+")
 
 
-def scrub(text: str) -> str:
-    """Remove credential values from an exception text (a DuckDB attach error quotes the DSN)."""
-    return _SECRET.sub(lambda m: f"{m.group(1)}=***", text)
+def scrub(text: str, secrets: Iterable[str] = ()) -> str:
+    """Remove credentials from a text: the known secret values first (the catalogue password,
+    whatever quoting an error message gives it), then ``key=value`` forms (libpq, quoted or
+    DuckDB-doubled quotes), URL userinfo and bearer tokens."""
+    for s in secrets:
+        if s and len(s) >= 3:
+            text = text.replace(s, "***")
+    text = _SECRET.sub(lambda m: f"{m.group('k')}{m.group('sep')}***", text)
+    text = _USERINFO.sub(lambda m: f"{m.group(1)}:***@", text)
+    return _BEARER.sub(lambda m: f"{m.group(1)} ***", text)
 
 
-def _previous_report(reports_dir) -> dict | None:
+def _history(reports_dir, floor: datetime) -> tuple[datetime | None, set]:
+    """From the recorded reports since ``floor``: the last time releases were checked, and the
+    degrading findings of the announced runs (an unreadable report is skipped)."""
+    anchor: datetime | None = None
+    seen: set = set()
     if not reports_dir:
-        return None
-    files = sorted(Path(reports_dir).glob("daily-*.json"))
-    if not files:
-        return None
-    try:
-        doc = json.loads(files[-1].read_text())
-        doc["started_at"] = datetime.fromisoformat(doc["started_at"])
-        return doc
-    except (OSError, ValueError, KeyError):
-        return None
+        return anchor, seen
+    for path in sorted(Path(reports_dir).glob("daily-*.json")):
+        try:
+            doc = json.loads(path.read_text())
+            if not isinstance(doc, dict) or not doc.get("recorded", True):
+                continue
+            started = _aware(doc["started_at"])
+            if started < floor:
+                continue
+            if doc.get("releases_checked_until"):
+                anchor = max(anchor or floor, _aware(doc["releases_checked_until"]))
+            if doc.get("announced", False):
+                for step in doc.get("steps", []):
+                    for f in step.get("findings", []):
+                        seen.add((f.get("code"), f.get("provider_key"), f.get("detail")))
+        except Exception:  # noqa: BLE001, S112 - a damaged report never stops the run
+            continue
+    return anchor, seen
+
+
+def _aware(text: str) -> datetime:
+    t = datetime.fromisoformat(text)
+    if t.tzinfo is None:
+        raise ValueError("naive time in a report")
+    return t.astimezone(UTC)

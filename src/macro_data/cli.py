@@ -34,6 +34,7 @@ from macro_data.build import Finding, build_catalog_rows
 from macro_data.catalog import Catalog
 from macro_data.contracts import MACRO_OBSERVATIONS, MACRO_SERIES, contracts
 from macro_data.pipeline import (
+    DEGRADING,
     StepResult,
     backfill,
     build,
@@ -466,6 +467,8 @@ def cmd_surprises(args, run_id: str) -> list[StepResult]:
     res.counts = {"computed": out.table.num_rows, "new": fresh.num_rows}
     out = type(out)(fresh, out.findings)
     res.findings.extend(out.findings)
+    if any(f.code in DEGRADING for f in out.findings):
+        res.worsen("degraded")
     if not out.table.num_rows:
         return [res]
     pub = publish(
@@ -492,7 +495,8 @@ def cmd_daily(args, run_id: str) -> list[StepResult]:
     if args.check:
         return [_daily_check()]
     enabled = allowed_adapters() or list(DAILY_SOURCES)
-    sources = ["catalog", *(s for s in DAILY_SOURCES if s in enabled)]
+    # The catalogue sync runs after the fetches (new FRED metadata) and before the first publish.
+    sources = [*(s for s in DAILY_SOURCES if s in enabled), "catalog"]
 
     def run_step(source: str) -> list[StepResult]:
         if source == "catalog":  # the store must know every catalogued series before surprises
@@ -511,9 +515,12 @@ def cmd_daily(args, run_id: str) -> list[StepResult]:
     dumped = False
 
     def publish_store() -> StepResult:
-        nonlocal dumped  # one pg_dump per run: the second publish (surprises) skips it
+        # One pg_dump per run: the second publish (surprises) skips it only after a dump that
+        # succeeded; after a failed dump it dumps again, and publishes nothing if that fails.
+        nonlocal dumped
         step = cmd_publish(Namespace(write=args.write, skip_backup=dumped), run_id)[0]
-        dumped = dumped or args.write
+        failed = any(f.code == "backup_failed" for f in step.findings)
+        dumped = dumped or (args.write and not failed)
         return step
 
     def surprises(since) -> list[StepResult]:
@@ -548,6 +555,8 @@ def cmd_daily(args, run_id: str) -> list[StepResult]:
         sources=sources,
         reports_dir=os.environ.get(REPORTS_ENV),
         ntfy_url=os.environ.get(NTFY_ENV),
+        record=args.write,
+        secrets=_catalog_secrets(cfg.catalog),
     )
     summary = StepResult("daily", report.status)
     summary.counts = {
@@ -558,6 +567,17 @@ def cmd_daily(args, run_id: str) -> list[StepResult]:
         Finding("missing_release", r["release_id"], r["at"]) for r in report.missing_releases
     ]
     return [*report.steps, summary]
+
+
+def _catalog_secrets(catalog: str) -> list[str]:
+    """The catalogue password, to strip from every text the daily run writes or sends."""
+    from macro_data.backup import BackupError, libpq_params
+
+    try:
+        pw = libpq_params(catalog).get("password")
+    except BackupError:
+        return []
+    return [pw] if pw else []
 
 
 def _daily_check() -> StepResult:
@@ -581,12 +601,21 @@ def _daily_check() -> StepResult:
         res.findings.append(Finding("check_failed", "pg_dump", "not on PATH"))
         res.worsen("error")
     try:
-        StoreConfig.from_env()
+        cfg = StoreConfig.from_env()
     except RuntimeError as exc:
         from macro_data.daily import scrub
 
         res.findings.append(Finding("check_failed", "store", scrub(str(exc))))
         res.worsen("error")
+        cfg = None
+    if cfg is not None and os.environ.get(BACKUP_ENV):
+        from macro_data.backup import BackupError, libpq_params
+
+        try:
+            libpq_params(cfg.catalog)  # the dump needs a Postgres keyword catalogue
+        except BackupError as exc:
+            res.findings.append(Finding("check_failed", "pg_dump", str(exc)))
+            res.worsen("error")
     _archive()
     _landing()
     res.findings.extend(notes)

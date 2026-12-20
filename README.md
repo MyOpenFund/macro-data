@@ -96,8 +96,8 @@ Every choice the method does not fix is a parameter with a documented default.
 | curve capture lag | 7 days | `build_observations(max_capture_lag_days=)` | a point first seen later than this after publication was not observed then: tier C |
 | calendar dating | schedules captured before the event only | `build.calendar_times` | a later capture never re-dates built rows |
 | RTD → Eurostat boundary | RTD vintages to 2026-12-31, Eurostat captures from 2027-01-01 | `catalog/ea_core.toml` | first full year of the daily job |
-| daily release check | first-print rounds only (single, advance, preliminary flash, HICP flash), since the previous run, at most 7 days back | `daily.FIRST_PRINT_ROUNDS`, `run_daily(max_catch_up_days=)` | a revision round brings no first print; a skipped day is caught up |
-| daily degrading findings | only those absent from the previous report | `daily.verdict` | the build re-reads the whole archive every day |
+| daily release check | first-print rounds only (single, advance, preliminary flash, HICP flash), since the last `--write` run that read the releases, at most 7 days back | `daily.FIRST_PRINT_ROUNDS`, `run_daily(max_catch_up_days=)` | a revision round brings no first print; a skipped day is caught up |
+| daily degrading findings | only those absent from the `--write` runs of the last 7 days whose outcome reached ntfy (or needed not) | `daily.verdict`, `daily._history` | the build re-reads the whole archive every day |
 | weights-only corrigendum | a weights statement within 300 characters of the correction notice | `adapters/eurostat_releases.py` `NOTICE_WINDOW` | Marc's rule 2026-12-20: explicit text and no `rr` on a rate |
 | acceptance thresholds | HICP flashes from 2015-03, GDP flashes from 2016-Q2, ≤ 2 missing periods; curves ≥ 200 days in the last full year | `acceptance.py` | spec §11 |
 

@@ -100,8 +100,8 @@ def test_daily_wiring(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(cli, "cmd_surprises", lambda a, r: [StepResult("surprises")])
     main(["daily", "--write"])
     assert calls == [
-        ("catalog", True),
         ("fetch", "alfred"),  # bls_calendar skipped: no contact
+        ("catalog", True),  # after the fetches (new FRED metadata), before the publish
         ("publish", False),
         ("publish", True),  # one pg_dump per run
     ]
@@ -134,3 +134,63 @@ def test_catalog_rows_equal():
     assert catalog_rows_equal([dict(row, valid_date=date(2026, 12, 20), known_at=2)], stored)
     assert not catalog_rows_equal([dict(row, title="B")], stored)
     assert not catalog_rows_equal([row], [])
+
+
+def test_daily_failed_dump_never_publishes_without_one(monkeypatch, tmp_path, capsys):
+    from macro_data import cli
+    from macro_data.build import Finding
+    from macro_data.pipeline import StepResult
+
+    _daily_env(monkeypatch, tmp_path)
+    monkeypatch.setenv("MACRO_DATA_ADAPTERS", "alfred")
+    skips = []
+
+    def publish(a, r):
+        skips.append(a.skip_backup)
+        return [
+            StepResult(
+                "publish store", "error", findings=[Finding("backup_failed", "pg_dump", "x")]
+            )
+        ]
+
+    monkeypatch.setattr(cli, "cmd_catalog_sync", lambda a, r: [])
+    monkeypatch.setattr(cli, "cmd_fetch", lambda a, r: [])
+    monkeypatch.setattr(cli, "cmd_build", lambda a, r: [])
+    monkeypatch.setattr(cli, "cmd_publish", publish)
+    monkeypatch.setattr(cli, "cmd_surprises", lambda a, r: [StepResult("surprises")])
+    assert main(["daily", "--write"]) == 1
+    assert skips == [False, False]  # the second publish dumps again (and so publishes nothing)
+
+
+def test_daily_dry_run_anchors_nothing(monkeypatch, tmp_path, capsys):
+    from macro_data import cli
+    from macro_data.pipeline import StepResult
+
+    _daily_env(monkeypatch, tmp_path)
+    monkeypatch.setenv("MACRO_DATA_ADAPTERS", "alfred")
+    for name in ("cmd_catalog_sync", "cmd_fetch", "cmd_build", "cmd_surprises"):
+        monkeypatch.setattr(cli, name, lambda a, r: [])
+    monkeypatch.setattr(cli, "cmd_publish", lambda a, r: [StepResult("publish store")])
+    main(["daily"])
+    (report,) = (tmp_path / "r").glob("daily-*.json")
+    assert json.loads(report.read_text())["recorded"] is False
+
+
+def test_daily_check_refuses_a_catalogue_pg_dump_cannot_read(monkeypatch, tmp_path, capsys):
+    _daily_env(monkeypatch, tmp_path)  # a DuckDB file catalogue
+    monkeypatch.setenv("FRED_API_KEY", "x")
+    monkeypatch.setenv("MACRO_DATA_BACKUP_DIR", str(tmp_path / "b"))
+    monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/pg_dump")
+    assert main(["daily", "--check"]) == 1
+    out = json.loads(capsys.readouterr().out)
+    assert any(
+        f["code"] == "check_failed" and f["provider_key"] == "pg_dump"
+        for f in out["steps"][0]["findings"]
+    )
+
+
+def test_catalog_secrets():
+    from macro_data.cli import _catalog_secrets
+
+    assert _catalog_secrets("postgres:dbname=l host=c password='my pass'") == ["my pass"]
+    assert _catalog_secrets("/tmp/x.ducklake") == []

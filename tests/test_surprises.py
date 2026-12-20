@@ -343,3 +343,22 @@ def test_store_without_catalogue_is_a_finding():
     res = compute_surprises(Empty(), CAT)
     assert [f.code for f in res.findings] == ["catalog_not_published"]
     assert res.table.num_rows == 0
+
+
+def test_missing_data_codes_degrade():
+    from macro_data.pipeline import DEGRADING
+
+    assert {"catalog_not_published", "series_not_in_store"} <= DEGRADING
+
+
+def test_catalog_unchanged_after_a_store_round_trip(tmp_path):
+    from macro_data.cli import catalog_rows_equal
+
+    rebuilt = build_catalog_rows(
+        CAT, valid_from=date(2026, 12, 20), known_at=utc(2026, 12, 20), rule_version=1
+    ).to_pylist()
+    with make_store(tmp_path, "c", cpi_rows()) as store:
+        stored = store.read_asof(MACRO_SERIES.table_name, utc(2026, 12, 20)).to_pylist()
+    assert catalog_rows_equal(rebuilt, stored)
+    bumped = [dict(r, rule_version=2) for r in rebuilt]
+    assert not catalog_rows_equal(bumped, stored)
