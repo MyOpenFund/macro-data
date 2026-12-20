@@ -313,3 +313,33 @@ def test_params_record_min_history(results):
     import json
 
     assert json.loads(base.table.to_pylist()[0]["params_json"])["min_history"] == 24
+
+
+def test_series_missing_from_store_is_a_finding(tmp_path):
+    import dataclasses
+
+    from macro_data.catalog import Catalog
+
+    base = CAT.entries["us_cpi_sa_index"]
+    extra = dataclasses.replace(
+        base,
+        series_id="us_cpi_not_synced",
+        segments=tuple(dataclasses.replace(s, provider_key="NOTSYNCED") for s in base.segments),
+    )
+    cat = Catalog([*CAT.entries.values(), extra])
+    with make_store(tmp_path, "m", cpi_rows()) as store:
+        res = compute_surprises(store, cat, series_ids=["us_cpi_not_synced", "nope"])
+    codes = {(f.code, f.provider_key) for f in res.findings}
+    assert ("series_not_in_store", "us_cpi_not_synced") in codes
+    assert ("unknown_series", "nope") in codes
+    assert res.table.num_rows == 0
+
+
+def test_store_without_catalogue_is_a_finding():
+    class Empty:
+        def is_published(self, table):
+            return False
+
+    res = compute_surprises(Empty(), CAT)
+    assert [f.code for f in res.findings] == ["catalog_not_published"]
+    assert res.table.num_rows == 0

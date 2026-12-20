@@ -606,3 +606,16 @@ def test_corrigendum_with_a_corrected_rate_still_excluded():
     r = result("release_page", "2-03032026-ap", payload=corrected.encode())
     assert A.parse(r).num_rows == 0
     assert A.parse_flags(r).to_pylist()[0]["flag"] == "revised_in_place"
+
+
+def test_weights_statement_far_from_the_notice_does_not_count():
+    page = (FIX / "2-03032026-ap.html").read_text(encoding="utf-8")
+    page = page.replace(
+        "The weights of euro area components were corrected", "Some figures were corrected", 1
+    )
+    i = page.index("Tables")
+    far = " Country weights are corrected every January, as each year. " + "x " * 400
+    page = page[:i] + far + page[i:]
+    r = result("release_page", "2-03032026-ap", payload=page.encode())
+    assert A.parse(r).num_rows == 0
+    assert A.parse_flags(r).to_pylist()[0]["flag"] == "revised_in_place"

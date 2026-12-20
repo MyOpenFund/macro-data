@@ -195,6 +195,8 @@ def cmd_catalog_sync(args, run_id: str) -> list[StepResult]:
         rule_version=RULE_VERSION,
         redistribution=redistribution,
     )
+    if getattr(args, "if_changed", False) and _catalog_unchanged(table):
+        return [StepResult("catalog sync", counts={"unchanged": table.num_rows})]
     res = publish(
         {MACRO_SERIES: table},
         landing=_landing(),
@@ -204,6 +206,33 @@ def cmd_catalog_sync(args, run_id: str) -> list[StepResult]:
     )
     res.step = "catalog sync"
     return [res]
+
+
+_CATALOG_VOLATILE = frozenset({"valid_date", "known_at"})
+
+
+def catalog_rows_equal(new_rows: list[dict], stored_rows: list[dict]) -> bool:
+    """The catalogue rows equal the store's latest sync, apart from its date and time."""
+    if not stored_rows:
+        return False
+    latest = max(r["valid_date"] for r in stored_rows)
+    cols = sorted(set(new_rows[0]) - _CATALOG_VOLATILE) if new_rows else []
+
+    def norm(rows):
+        return sorted(tuple(str(r.get(c)) for c in cols) for r in rows)
+
+    return norm(new_rows) == norm([r for r in stored_rows if r["valid_date"] == latest])
+
+
+def _catalog_unchanged(table) -> bool:
+    from open_data_store.config import StoreConfig
+    from open_data_store.reader import Store
+
+    with Store.open(StoreConfig.from_env()) as store:
+        if not store.is_published(MACRO_SERIES.table_name):
+            return False
+        stored = store.read_asof(MACRO_SERIES.table_name, datetime.now(UTC)).to_pylist()
+    return catalog_rows_equal(table.to_pylist(), stored)
 
 
 def cmd_fetch(args, run_id: str) -> list[StepResult]:
@@ -377,7 +406,7 @@ def cmd_publish(args, run_id: str) -> list[StepResult]:
         res.counts = {"tables": len(tables)}
         return [res]
     backup_dir = os.environ.get(BACKUP_ENV)
-    if backup_dir:
+    if backup_dir and not getattr(args, "skip_backup", False):
         from macro_data.backup import BackupError, dump_catalog
 
         try:
@@ -457,20 +486,35 @@ def cmd_daily(args, run_id: str) -> list[StepResult]:
     from open_data_store.reader import Store
 
     from macro_data import read as rd
+    from macro_data.adapters.calendars import CONTACT_ENV
     from macro_data.daily import DAILY_SOURCES, NTFY_ENV, run_daily
 
     if args.check:
         return [_daily_check()]
     enabled = allowed_adapters() or list(DAILY_SOURCES)
-    sources = [s for s in DAILY_SOURCES if s in enabled]
+    sources = ["catalog", *(s for s in DAILY_SOURCES if s in enabled)]
 
     def run_step(source: str) -> list[StepResult]:
+        if source == "catalog":  # the store must know every catalogued series before surprises
+            return cmd_catalog_sync(Namespace(write=args.write, if_changed=True), run_id)
+        if source == "bls_calendar" and not os.environ.get(CONTACT_ENV):
+            # BLS refuses anonymous clients; without a contact the calendar is skipped, noted
+            return [
+                StepResult(
+                    "bls_calendar", findings=[Finding("skipped", CONTACT_ENV, "contact not set")]
+                )
+            ]
         a = Namespace(source=source, write=args.write, keys=None, series_file=None, kind=None)
         steps = cmd_fetch(a, run_id)
         return steps + cmd_build(a, run_id)
 
+    dumped = False
+
     def publish_store() -> StepResult:
-        return cmd_publish(Namespace(write=args.write), run_id)[0]
+        nonlocal dumped  # one pg_dump per run: the second publish (surprises) skips it
+        step = cmd_publish(Namespace(write=args.write, skip_backup=dumped), run_id)[0]
+        dumped = dumped or args.write
+        return step
 
     def surprises(since) -> list[StepResult]:
         return cmd_surprises(Namespace(since=since.isoformat(), write=args.write), run_id)
@@ -518,17 +562,34 @@ def cmd_daily(args, run_id: str) -> list[StepResult]:
 
 def _daily_check() -> StepResult:
     """Configuration check without network: archive, landing, store, keys, ntfy."""
+    import shutil
+
+    from open_data_store.config import StoreConfig
+
     from macro_data.adapters.calendars import CONTACT_ENV
     from macro_data.adapters.fred import KEY_ENV
 
     res = StepResult("daily --check")
     notes = []
-    for name in (KEY_ENV, CONTACT_ENV, "NTFY_URL", REPORTS_ENV):
+    for name in (CONTACT_ENV, "NTFY_URL", REPORTS_ENV, BACKUP_ENV):
         if not os.environ.get(name):
-            notes.append(f"{name} not set")
+            notes.append(Finding("check", name, "not set"))
+    if not os.environ.get(KEY_ENV):  # ALFRED and FRED-MD cannot run without it
+        res.findings.append(Finding("check_failed", KEY_ENV, "not set"))
+        res.worsen("error")
+    if os.environ.get(BACKUP_ENV) and not shutil.which("pg_dump"):
+        res.findings.append(Finding("check_failed", "pg_dump", "not on PATH"))
+        res.worsen("error")
+    try:
+        StoreConfig.from_env()
+    except RuntimeError as exc:
+        from macro_data.daily import scrub
+
+        res.findings.append(Finding("check_failed", "store", scrub(str(exc))))
+        res.worsen("error")
     _archive()
     _landing()
-    res.findings = [Finding("check", n, "") for n in notes]
+    res.findings.extend(notes)
     res.counts = {"unset": len(notes)}
     return res
 

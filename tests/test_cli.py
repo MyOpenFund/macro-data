@@ -68,3 +68,69 @@ def test_fetch_defaults_reach_the_provider():
         assert all(r.keys for r in DEFAULT_FETCH[source](args, cat)), source
     years = _years(args)
     assert len(years) == 2 and int(years[1]) == int(years[0]) + 1
+
+
+def _daily_env(monkeypatch, tmp_path):
+    monkeypatch.setenv("MACRO_DATA_ARCHIVE", str(tmp_path / "a"))
+    monkeypatch.setenv("MACRO_DATA_LANDING", str(tmp_path / "landing"))
+    monkeypatch.setenv("MACRO_DATA_REPORTS", str(tmp_path / "r"))
+    monkeypatch.setenv("OPEN_DATA_STORE_DATA_ROOT", str(tmp_path / "store"))
+    monkeypatch.setenv("OPEN_DATA_STORE_CATALOG", str(tmp_path / "store.ducklake"))
+    monkeypatch.delenv("NTFY_URL", raising=False)
+
+
+def test_daily_wiring(monkeypatch, tmp_path, capsys):
+    from macro_data import cli
+    from macro_data.pipeline import StepResult
+
+    _daily_env(monkeypatch, tmp_path)
+    monkeypatch.setenv("MACRO_DATA_ADAPTERS", "bls_calendar,alfred")
+    monkeypatch.delenv("MACRO_DATA_CONTACT_EMAIL", raising=False)
+    calls = []
+    monkeypatch.setattr(
+        cli, "cmd_catalog_sync", lambda a, r: calls.append(("catalog", a.if_changed)) or []
+    )
+    monkeypatch.setattr(cli, "cmd_fetch", lambda a, r: calls.append(("fetch", a.source)) or [])
+    monkeypatch.setattr(cli, "cmd_build", lambda a, r: [StepResult("build")])
+    monkeypatch.setattr(
+        cli,
+        "cmd_publish",
+        lambda a, r: calls.append(("publish", a.skip_backup)) or [StepResult("publish store")],
+    )
+    monkeypatch.setattr(cli, "cmd_surprises", lambda a, r: [StepResult("surprises")])
+    main(["daily", "--write"])
+    assert calls == [
+        ("catalog", True),
+        ("fetch", "alfred"),  # bls_calendar skipped: no contact
+        ("publish", False),
+        ("publish", True),  # one pg_dump per run
+    ]
+    out = json.loads(capsys.readouterr().out)
+    skipped = [s for s in out["steps"] if s["step"] == "bls_calendar"]
+    assert skipped[0]["findings"][0]["code"] == "skipped"
+
+
+def test_daily_check(monkeypatch, tmp_path, capsys):
+    _daily_env(monkeypatch, tmp_path)
+    monkeypatch.delenv("FRED_API_KEY", raising=False)
+    monkeypatch.setenv("MACRO_DATA_BACKUP_DIR", str(tmp_path / "b"))
+    monkeypatch.setenv("PATH", str(tmp_path))  # no pg_dump
+    assert main(["daily", "--check"]) == 1
+    out = json.loads(capsys.readouterr().out)
+    failed = {f["provider_key"] for f in out["steps"][0]["findings"] if f["code"] == "check_failed"}
+    assert failed == {"FRED_API_KEY", "pg_dump"}
+    monkeypatch.setenv("FRED_API_KEY", "x")
+    monkeypatch.delenv("MACRO_DATA_BACKUP_DIR")
+    assert main(["daily", "--check"]) == 0
+
+
+def test_catalog_rows_equal():
+    from datetime import date
+
+    from macro_data.cli import catalog_rows_equal
+
+    row = {"series_id": "a", "valid_date": date(2026, 1, 1), "known_at": 1, "title": "A"}
+    stored = [dict(row), dict(row, valid_date=date(2025, 1, 1), title="old")]
+    assert catalog_rows_equal([dict(row, valid_date=date(2026, 12, 20), known_at=2)], stored)
+    assert not catalog_rows_equal([dict(row, title="B")], stored)
+    assert not catalog_rows_equal([row], [])

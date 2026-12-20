@@ -54,6 +54,8 @@ PROVIDER_TZ = {
     "ecb": "Europe/Berlin",
     "ecb_rtd": "Europe/Berlin",
     "bundesbank": "Europe/Berlin",
+    "cleveland_nowcast": "America/New_York",
+    "atlanta_gdpnow": "America/New_York",
 }
 
 

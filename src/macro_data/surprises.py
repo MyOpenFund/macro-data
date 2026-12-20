@@ -44,7 +44,7 @@ from macro_data import RULE_VERSION
 from macro_data import read as rd
 from macro_data.build import Finding
 from macro_data.catalog import Catalog
-from macro_data.contracts import MACRO_SURPRISES
+from macro_data.contracts import MACRO_SERIES, MACRO_SURPRISES
 from macro_data.models.ar import fit_ar, forecast_one
 
 __all__ = [
@@ -204,26 +204,47 @@ def compute_surprises(
     findings: list[Finding] = []
     out: list[dict] = []
     ids = series_ids or [sid for sid, e in catalog.entries.items() if e.surprise_methods]
+    if not store.is_published(MACRO_SERIES.table_name):
+        findings.append(Finding("catalog_not_published", "macro_series", "run catalog sync"))
+        return SurpriseResult(MACRO_SURPRISES.schema.empty_table(), findings)
     for sid in ids:
-        entry = catalog.entries[sid]
+        entry = catalog.entries.get(sid)
+        if entry is None:
+            findings.append(Finding("unknown_series", sid, "not in the catalogue"))
+            continue
         kind = entry.headline_transform or "level"
         wanted = [m for m in methods if m.method in entry.surprise_methods]
         if not wanted:
             continue
-        firsts = rd.first_release(store, sid).to_pylist()
-        if not firsts:
+        try:
+            firsts = rd.first_release(store, sid).to_pylist()
+            if not firsts:
+                continue
+            vint = _Vintages(store, sid)
+        except KeyError as exc:  # catalogued here, not (yet) in the store's macro_series
+            findings.append(Finding("series_not_in_store", sid, str(exc)))
             continue
-        vint = _Vintages(store, sid)
-        nowcasts = (
-            _Vintages(store, NOWCAST_FOR[sid][0])
-            if any(m.method == "nowcast" for m in wanted) and sid in NOWCAST_FOR
-            else None
-        )
-        survey = (
-            (_rows_by_label(store, SURVEY_FOR[sid][0]), _rows_by_label(store, SURVEY_FOR[sid][1]))
-            if any(m.method == "survey" for m in wanted) and sid in SURVEY_FOR
-            else None
-        )
+        try:
+            nowcasts = (
+                _Vintages(store, NOWCAST_FOR[sid][0])
+                if any(m.method == "nowcast" for m in wanted) and sid in NOWCAST_FOR
+                else None
+            )
+        except KeyError as exc:
+            findings.append(Finding("series_not_in_store", NOWCAST_FOR[sid][0], str(exc)))
+            nowcasts = None
+        try:
+            survey = (
+                (
+                    _rows_by_label(store, SURVEY_FOR[sid][0]),
+                    _rows_by_label(store, SURVEY_FOR[sid][1]),
+                )
+                if any(m.method == "survey" for m in wanted) and sid in SURVEY_FOR
+                else None
+            )
+        except KeyError as exc:
+            findings.append(Finding("series_not_in_store", SURVEY_FOR[sid][0], str(exc)))
+            survey = None
         history: dict[tuple[str, int], list[tuple[datetime, float]]] = {}
         for first in sorted(firsts, key=lambda r: r["known_at"]):
             released = first["known_at"]

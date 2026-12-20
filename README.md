@@ -96,6 +96,10 @@ Every choice the method does not fix is a parameter with a documented default.
 | curve capture lag | 7 days | `build_observations(max_capture_lag_days=)` | a point first seen later than this after publication was not observed then: tier C |
 | calendar dating | schedules captured before the event only | `build.calendar_times` | a later capture never re-dates built rows |
 | RTD → Eurostat boundary | RTD vintages to 2026-12-31, Eurostat captures from 2027-01-01 | `catalog/ea_core.toml` | first full year of the daily job |
+| daily release check | first-print rounds only (single, advance, preliminary flash, HICP flash), since the previous run, at most 7 days back | `daily.FIRST_PRINT_ROUNDS`, `run_daily(max_catch_up_days=)` | a revision round brings no first print; a skipped day is caught up |
+| daily degrading findings | only those absent from the previous report | `daily.verdict` | the build re-reads the whole archive every day |
+| weights-only corrigendum | a weights statement within 300 characters of the correction notice | `adapters/eurostat_releases.py` `NOTICE_WINDOW` | Marc's rule 2026-12-20: explicit text and no `rr` on a rate |
+| acceptance thresholds | HICP flashes from 2015-03, GDP flashes from 2016-Q2, ≤ 2 missing periods; curves ≥ 200 days in the last full year | `acceptance.py` | spec §11 |
 
 ## Known limits
 
@@ -126,6 +130,33 @@ Every choice the method does not fix is a parameter with a documented default.
   release parses; the newest unreadable one fails the build (a layout change).
 - The euro area is EA21 since January 2026: monthly Eurostat series use `EA21`, which a future
   enlargement replaces with a dated segment.
+
+## How to release
+
+The `release` workflow publishes `myopenfund-macro-data` to PyPI by trusted publishing (tag
+`vX.Y.Z`, or Actions -> release -> Run workflow with target `pypi`, or `testpypi` for a
+rehearsal) once the `pypi` environment's reviewer approves. Before the first release, PyPI needs a
+pending trusted publisher for this repository, workflow `release.yml` and environment `pypi`, and
+the repository needs the `pypi` and `testpypi` environments.
+
+1. Set the version in `src/macro_data/__init__.py` and the `CHANGELOG.md` entry, on a branch,
+   through a pull request.
+2. Run the workflow on `main`. Its guard (`scripts/check-no-direct-references.sh`) fails the build
+   while `pyproject.toml` pins a dependency by git URL, and checks the built wheel's
+   `Requires-Dist` again.
+3. The workflow then creates the tag `vX.Y.Z` and the GitHub Release with the repository secret
+   `RELEASE_TOKEN`, a fine-grained personal access token with Contents and Workflows read/write on
+   this repository (the workflow's own token may not create a tag once `main` changed a file under
+   `.github/workflows/`). Without the secret the run stops before publishing; there is no fallback
+   to the workflow's token. A tag pushed with that token starts the workflow again; the release
+   writes a mark in the tag annotation and that second run skips every job.
+4. If PyPI got the package but the tag is missing, re-run the failed job or run the workflow again
+   (the upload skips files already there); if the tag exists but the Release is missing, re-run
+   only the failed `github-release` job.
+
+The `image` workflow builds the daily job's image (`ghcr.io/myopenfund/macro-data`) on `main`
+(tags `main` and the full commit sha) and on a release tag; the NAS recipe pins one with
+`MACRO_DATA_IMAGE_TAG` (`deploy/nas/README.md`).
 
 ## Sources and notices
 

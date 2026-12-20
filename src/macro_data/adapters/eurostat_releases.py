@@ -167,6 +167,7 @@ _REVISION = re.compile(
     r"|\b(?:corrigendum|erratum)\b[^.]*\.?",
     re.I,
 )
+NOTICE_WINDOW = 300  # characters searched around a correction notice for a weights-only statement
 _WEIGHTS_ONLY = re.compile(
     r"[^.]*\bweights?\b[^.]*\bcorrect\w*[^.]*\.|[^.]*\bcorrect\w*[^.]*\bweights?\b[^.]*\.",
     re.I,
@@ -555,7 +556,15 @@ def read_release(code: str, text: str, published: datetime | None = None) -> Rel
     else:
         raise ParseError(f"{code}: not an HICP or GDP flash release (or its wording changed)")
     notice = _REVISION.search(flat)
-    weights = _WEIGHTS_ONLY.search(flat) if notice else None
+    # Only the text around the notice: a methodological note elsewhere that mentions weights
+    # does not make a correction weights-only.
+    weights = (
+        _WEIGHTS_ONLY.search(
+            flat, max(0, notice.start() - NOTICE_WINDOW), notice.end() + NOTICE_WINDOW
+        )
+        if notice
+        else None
+    )
     # Marc's rule (2026-12-20): a correction of the component weights only keeps the release's
     # values, when the text says so explicitly AND no rate read here carries the `rr` mark;
     # any other correction in place excludes the release (its original values are lost).

@@ -50,43 +50,77 @@ def check_cpi_core_vintages(versions: Sequence[Mapping], first: Sequence[Mapping
     )
 
 
-def check_ea_first_releases(first: Sequence[Mapping], series_id: str) -> Check:
-    """2. Euro-area HICP: first prints from the news releases back to 2015."""
+def _months(d: date) -> int:
+    return d.year * 12 + d.month - 1
+
+
+def check_ea_first_releases(
+    first: Sequence[Mapping],
+    series_id: str,
+    *,
+    since: date,
+    step_months: int,
+    now: date,
+    max_gaps: int = 2,
+    max_lag_months: int = 7,
+) -> Check:
+    """2. Euro-area first prints from the news releases: back to ``since``, at most ``max_gaps``
+    missing periods (a release excluded for a correction in place leaves one), and recent (the
+    latest period at most ``max_lag_months`` before ``now``)."""
     name = f"{series_id}_first_releases"
-    flash = [r for r in first if r["source_code"] == "eurostat_releases"]
+    flash = sorted({r["period_start"] for r in first if r["source_code"] == "eurostat_releases"})
     if not flash:
         return Check(name, False, "no first print from eurostat_releases")
-    earliest = min(r["period_start"] for r in flash)
-    return Check(name, earliest <= date(2015, 3, 1), f"{len(flash)} flashes from {earliest}")
+    have = {_months(d) for d in flash}
+    span = range(_months(flash[0]), _months(flash[-1]) + 1, step_months)
+    gaps = [m for m in span if m not in have]
+    recent = _months(now) - _months(flash[-1]) <= max_lag_months
+    ok = flash[0] <= since and len(gaps) <= max_gaps and recent
+    return Check(
+        name,
+        ok,
+        f"{len(flash)} periods {flash[0]}..{flash[-1]}; {len(gaps)} missing"
+        + ("" if recent else "; latest too old"),
+    )
 
 
 def check_fredmd_vs_alfred(
-    pairs: Iterable[tuple[str, str, float, float]], tolerance: float = 0.005
+    pairs: Iterable[tuple[str, str, float, float]],
+    tolerance: float = 0.005,
+    expected: Sequence[str] = (),
 ) -> Check:
     """3. FRED-MD vs ALFRED: (series, vintage, fredmd value, alfred value as known then)."""
     pairs = list(pairs)
     bad = [p for p in pairs if abs(p[2] - p[3]) > tolerance * max(abs(p[3]), 1e-9)]
+    compared = {p[0] for p in pairs}
+    missing = [s for s in expected if s not in compared]
     detail = f"{len(pairs)} compared, {len(bad)} beyond {tolerance:.1%}"
     if bad:
         detail += "; e.g. " + ", ".join(f"{s} {v}" for s, v, *_ in bad[:5])
-    return Check("fredmd_vs_alfred", bool(pairs) and not bad, detail)
+    if missing:
+        detail += f"; not compared: {', '.join(missing)}"
+    return Check("fredmd_vs_alfred", bool(pairs) and not bad and not missing, detail)
 
 
-def check_curves_last_year(last_days: Mapping[str, date | None], year: int) -> Check:
-    """4. Curves present for the last full year (the German linker is deferred, chantier 2)."""
-    missing = [k for k, d in last_days.items() if d is None or d.year < year]
+def check_curves_last_year(
+    days: Mapping[str, Sequence[date]], year: int, min_days: int = 200
+) -> Check:
+    """4. Curves cover the last full year: at least ``min_days`` observation days in ``year``
+    (about 250 business days; the German 10y linker is deferred, chantier 2)."""
+    counts = {k: sum(1 for d in v if d.year == year) for k, v in days.items()}
+    short = [k for k, n in counts.items() if n < min_days]
     return Check(
         "curves_last_year",
-        not missing,
-        f"{len(last_days) - len(missing)}/{len(last_days)} curves reach {year}"
-        + (f"; missing {', '.join(missing)}" if missing else "")
+        bool(counts) and not short,
+        f"{len(counts) - len(short)}/{len(counts)} curves with >= {min_days} days in {year}"
+        + (f"; short: {', '.join(f'{k} ({counts[k]})' for k in short)}" if short else "")
         + "; German 10y linker deferred to chantier 2",
     )
 
 
 def check_surprises(rows: Sequence[Mapping]) -> Check:
-    """5. Surprises: CPI core nowcast from 2013-08 and naive since 2010; US GDP nowcast; every
-    expectation known strictly before its release."""
+    """5. Surprises: CPI core nowcast from 2013-08 and naive since 2010; US GDP nowcast and SPF
+    survey; every expectation known strictly before its release."""
     early = [r for r in rows if not r["expectation_known_at"] < r["released_at"]]
 
     def first(sid, method):
@@ -96,6 +130,7 @@ def check_surprises(rows: Sequence[Mapping]) -> Check:
     cpi_nc = first("us_cpi_core_sa_index", "nowcast")
     cpi_naive = first("us_cpi_core_sa_index", "naive")
     gdp_nc = first("us_gdp_real", "nowcast")
+    gdp_sv = first("us_gdp_real", "survey")
     ok = (
         not early
         and cpi_nc is not None
@@ -103,11 +138,13 @@ def check_surprises(rows: Sequence[Mapping]) -> Check:
         and cpi_naive is not None
         and cpi_naive <= date(2010, 12, 1)
         and gdp_nc is not None
+        and gdp_sv is not None
     )
     return Check(
         "surprises",
         ok,
-        f"CPI core nowcast from {cpi_nc}, naive from {cpi_naive}; GDP nowcast from {gdp_nc}; "
+        f"CPI core nowcast from {cpi_nc}, naive from {cpi_naive}; GDP nowcast from {gdp_nc}, "
+        f"survey from {gdp_sv}; "
         f"{len(early)} expectation(s) not before release",
     )
 
@@ -117,43 +154,61 @@ FREDMD_PAIRS = (("INDPRO", "INDPRO"), ("UNRATE", "UNRATE"), ("CPIAUCSL", "CPIAUC
 
 
 def run(store, *, now: datetime | None = None) -> list[Check]:
-    """All checks on a store (the real one on the Mac or the NAS); a check whose data cannot be
-    read fails with the reason, the others still run."""
+    """All checks on a store (the real one on the Mac or the NAS). Each check runs on its own: one
+    whose data cannot be read fails with the reason, the others still run."""
+    now = now or datetime.now(UTC)
     out = []
-    for fn in (_run_checks,):
+    for name, fn in _CHECKS:
         try:
-            out.extend(fn(store, now or datetime.now(UTC)))
-        except (KeyError, ValueError) as exc:
-            out.append(Check("acceptance", False, f"data unavailable: {exc}"))
+            out.append(fn(store, now))
+        except Exception as exc:  # noqa: BLE001 - a check failing to read is a failed check
+            out.append(Check(name, False, f"data unavailable: {type(exc).__name__}: {exc}"))
     return out
 
 
-def _run_checks(store, now: datetime) -> list[Check]:
+def _cpi(store, now: datetime) -> Check:
     from macro_data import read as rd
     from macro_data.surprises import _Vintages
 
-    checks = []
     v = _Vintages(store, "us_cpi_core_sa_index")
     versions = [r for rows in v.rows.values() for r in rows]
-    checks.append(
-        check_cpi_core_vintages(
-            versions, rd.first_release(store, "us_cpi_core_sa_index").to_pylist()
-        )
+    return check_cpi_core_vintages(
+        versions, rd.first_release(store, "us_cpi_core_sa_index").to_pylist()
     )
-    checks.append(
-        check_ea_first_releases(rd.first_release(store, "ea_hicp_yoy").to_pylist(), "ea_hicp_yoy")
+
+
+def _hicp(store, now: datetime) -> Check:
+    from macro_data import read as rd
+
+    return check_ea_first_releases(
+        rd.first_release(store, "ea_hicp_yoy").to_pylist(),
+        "ea_hicp_yoy",
+        since=date(2015, 3, 1),
+        step_months=1,
+        now=now.date(),
+        max_lag_months=3,
     )
+
+
+def _gdp(store, now: datetime) -> Check:
+    from macro_data import read as rd
+
+    return check_ea_first_releases(
+        rd.first_release(store, "ea_gdp_qoq").to_pylist(),
+        "ea_gdp_qoq",
+        since=date(2016, 4, 1),
+        step_months=3,
+        now=now.date(),
+        max_lag_months=7,
+    )
+
+
+def _fredmd(store, now: datetime) -> Check:
+    from macro_data.surprises import _Vintages
+
     pairs = []
-    for mnemonic, alfred_id in (
-        ("INDPRO", "INDPRO"),
-        ("UNRATE", "UNRATE"),
-        ("CPIAUCSL", "CPIAUCSL"),
-    ):
-        sid_md = f"us_fredmd_{mnemonic.lower()}"
-        try:
-            md = _Vintages(store, sid_md)
-        except KeyError:
-            continue
+    for mnemonic, alfred_id in FREDMD_PAIRS:
+        md = _Vintages(store, f"us_fredmd_{mnemonic.lower()}")
         al = _VintagesOf(store, alfred_id)
         md_rows = [r for rows in md.rows.values() for r in rows]
         for label in sorted({r["vintage_label"] for r in md_rows if r["vintage_label"]})[-3:]:
@@ -163,24 +218,45 @@ def _run_checks(store, now: datetime) -> list[Check]:
             for d, r in sorted(vint.items())[-3:]:
                 if d in known and r["value"] is not None:
                     pairs.append((mnemonic, label, r["value"], known[d]["value"]))
-    checks.append(check_fredmd_vs_alfred(pairs))
-    last = {}
-    for sid in ("us_ust_par_10y", "us_ust_real_10y", "ea_yc_aaa_10y", "de_bund_yield_10y"):
+    return check_fredmd_vs_alfred(pairs, expected=[m for m, _ in FREDMD_PAIRS])
+
+
+CURVES = ("us_ust_par_10y", "us_ust_real_10y", "ea_yc_aaa_10y", "de_bund_yield_10y")
+
+
+def _curves(store, now: datetime) -> Check:
+    from macro_data import read as rd
+
+    days = {}
+    for sid in CURVES:
         try:
             t = rd.series_asof(store, sid, now, allow_tier_c=True).to_pylist()
         except KeyError:
             t = []
-        last[sid] = max((r["period_start"] for r in t), default=None)
-    checks.append(check_curves_last_year(last, now.year - 1))
-    checks.append(
-        check_surprises(
-            [
-                *rd.surprises(store, method="nowcast", as_of=now).to_pylist(),
-                *rd.surprises(store, method="naive", as_of=now).to_pylist(),
-            ]
-        )
+        days[sid] = [r["period_start"] for r in t]
+    return check_curves_last_year(days, now.year - 1)
+
+
+def _surprises(store, now: datetime) -> Check:
+    from macro_data import read as rd
+
+    return check_surprises(
+        [
+            r
+            for method in ("nowcast", "naive", "survey")
+            for r in rd.surprises(store, method=method, as_of=now).to_pylist()
+        ]
     )
-    return checks
+
+
+_CHECKS = (
+    ("us_cpi_core_vintages", _cpi),
+    ("ea_hicp_yoy_first_releases", _hicp),
+    ("ea_gdp_qoq_first_releases", _gdp),
+    ("fredmd_vs_alfred", _fredmd),
+    ("curves_last_year", _curves),
+    ("surprises", _surprises),
+)
 
 
 def _VintagesOf(store, alfred_id: str):

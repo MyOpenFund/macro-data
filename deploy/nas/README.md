@@ -20,7 +20,12 @@ open-data-store stack, on its Docker network. Order matters the first time:
    `build --write` lands batches that `push_landing.py` copies to the store's landing.
    Compute surprises after the backfill (`macro-data surprises --write`).
 
-Each run: fetch → build → landing → publish (after a `pg_dump` to `/data/backups`) → surprises →
-verdict. The report JSON is in `<PRIVATE_HOST_DIR>/reports`; exit code 0 ok, 3 degraded, 1 error;
+Each run: catalogue sync (only when the catalogue changed) → fetch → build → landing → publish
+(after a `pg_dump` to `/data/backups`, one per run) → surprises → publish → verdict. Without
+`MACRO_DATA_CONTACT_EMAIL` the BLS calendar is skipped (noted in the report). A stage that fails
+(an unreachable store, a provider down) is reported as an error with any password removed; the
+report is still written and ntfy still notified. `macro-data daily --check` fails when
+`FRED_API_KEY` is unset, `pg_dump` is missing or the store configuration is incomplete. Pin the
+image with `MACRO_DATA_IMAGE_TAG` (a release tag or a full commit sha). The report JSON is in `<PRIVATE_HOST_DIR>/reports`; exit code 0 ok, 3 degraded, 1 error;
 ntfy on degraded or error. When this image moves to a new commit whose contracts changed, move
 the store stack's `OPEN_DATA_STORE_EXTRA_PACKAGES` pin in the same step.

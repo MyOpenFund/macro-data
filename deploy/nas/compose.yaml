@@ -3,7 +3,7 @@
 # Check or manual run: in Dockge, open the daily container's terminal: macro-data daily --check
 services:
   daily:
-    image: ghcr.io/myopenfund/macro-data:main
+    image: ghcr.io/myopenfund/macro-data:${MACRO_DATA_IMAGE_TAG:-main}
     restart: unless-stopped
     user: ${UID_GID:?set}
     read_only: true
