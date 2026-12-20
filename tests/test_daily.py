@@ -141,7 +141,7 @@ def test_scrub():
     assert scrub('password="my pw" host=nas') == "password=*** host=nas"
     assert scrub(r"password='a\'b c' host=nas") == "password=*** host=nas"
     assert scrub("postgresql://lake:hunter2@nas:5432/db") == "postgresql://lake:***@nas:5432/db"
-    assert scrub("Authorization: Bearer abc.def") == "Authorization: Bearer ***"
+    assert scrub("Authorization: Bearer abcdefghij.klmnopq") == "Authorization: Bearer ***"
     assert scrub("password: x1 more") == "password: *** more"
     # the known secret, whatever surrounds it
     assert scrub("failed for 'weird pw#1' at host", ["weird pw#1"]) == "failed for '***' at host"
@@ -354,3 +354,40 @@ def test_secrets_never_leave_the_run(tmp_path):
     )
     assert "s3cr3t-v" not in next(tmp_path.glob("daily-*.json")).read_text()
     assert r.steps[0].findings[0].detail == "pw is ***"
+
+
+class _Failing(httpx.Client):
+    def __init__(self, *a, **k):
+        k["transport"] = httpx.MockTransport(lambda q: httpx.Response(500))
+        super().__init__(*a, **k)
+
+
+def test_unannounced_missing_release_is_checked_again(tmp_path, monkeypatch):
+    import macro_data.daily as d
+
+    monkeypatch.setattr(d.httpx, "Client", _Failing)
+    first = _quiet(NOW, tmp_path, releases=lambda: [CPI], ntfy="https://ntfy.example/t")
+    assert first.missing_releases and not first.announced
+    monkeypatch.undo()
+    again = _quiet(NOW + timedelta(days=1), tmp_path, releases=lambda: [CPI])
+    assert [m["release_id"] for m in again.missing_releases] == ["bls.cpi"]
+
+
+def test_state_findings_degrade_every_day(tmp_path):
+    f = Finding("series_not_in_store", "us_gdpnow", "unknown series_id")
+    steps = lambda s: [StepResult("surprises", "degraded", findings=[f])]  # noqa: E731
+    for day in range(3):
+        assert _quiet(NOW + timedelta(days=day), tmp_path, steps=steps).status == "degraded"
+
+
+def test_scrub_is_bounded_and_spares_prose():
+    import time
+
+    from macro_data.daily import scrub
+
+    t = time.monotonic()
+    scrub("a." * 50000)
+    assert time.monotonic() - t < 1
+    assert scrub("basic check failed") == "basic check failed"
+    assert scrub("Authorization: Bearer abcdefghijklmnop.qr") == "Authorization: Bearer ***"
+    assert scrub("postgresql://u:p@ss/w@nas/db") == "postgresql://u:***@nas/db"

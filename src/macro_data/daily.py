@@ -76,6 +76,7 @@ class DailyReport:
     # Anchors of the next run: a dry run anchors nothing; ``releases_checked_until`` is set only
     # when the releases were read; ``announced`` when the outcome reached ntfy or needed not.
     recorded: bool = True
+    releases_checked_since: datetime | None = None
     releases_checked_until: datetime | None = None
     announced: bool = False
 
@@ -84,6 +85,9 @@ class DailyReport:
             "version": __version__,
             "started_at": self.started_at.isoformat(),
             "recorded": self.recorded,
+            "releases_checked_since": (
+                self.releases_checked_since.isoformat() if self.releases_checked_since else None
+            ),
             "releases_checked_until": (
                 self.releases_checked_until.isoformat() if self.releases_checked_until else None
             ),
@@ -109,6 +113,10 @@ def expected_releases(releases: Iterable[Mapping], since: datetime, until: datet
             }
     return [out[k] for k in sorted(out)]
 
+
+# Degrading findings that describe a state (data the store still lacks), not an event: they
+# degrade every run while the state lasts, never silenced by an earlier report.
+STATE_CODES = frozenset({"catalog_not_published", "series_not_in_store"})
 
 FIRST_PRINT_ROUNDS = {"single", "advance", "preliminary_flash"}
 
@@ -149,7 +157,10 @@ def verdict(
         degrading = [f for f in s.findings if f.code in DEGRADING]
         if s.status == "degraded" and not degrading:
             return "degraded"  # degraded for another reason (the publisher's exit 3…)
-        if any((f.code, f.provider_key, f.detail) not in seen for f in degrading):
+        if any(
+            f.code in STATE_CODES or (f.code, f.provider_key, f.detail) not in seen
+            for f in degrading
+        ):
             return "degraded"
     return "ok"
 
@@ -249,9 +260,10 @@ def run_daily(
         since = max(min(anchor, since), floor)
     rows = guarded("releases", releases)
     if rows is not None:
-        report.expected_releases = expected_releases(rows, since, now)
         try:
+            report.expected_releases = expected_releases(rows, since, now)
             report.missing_releases = missing_releases(report.expected_releases, first_print_days)
+            report.releases_checked_since = since
             report.releases_checked_until = now
         except Exception as exc:  # noqa: BLE001
             report.steps.append(
@@ -264,24 +276,32 @@ def run_daily(
     report.status = verdict(report.steps, report.missing_releases, seen)
     url = ntfy_url if ntfy_url is not None else os.environ.get(NTFY_ENV)
     report.announced = report.status == "ok" or not url or notify(report, url)
-    write_report(report, reports_dir)
+    try:
+        write_report(report, reports_dir)
+    except OSError as exc:  # the verdict and ntfy stand; the exit code still tells
+        report.steps.append(
+            StepResult("report", "error", findings=[Finding("report_failed", "", scrub(str(exc)))])
+        )
+        report.status = "error"
     return report
 
 
+MAX_DETAIL = 2000  # characters kept of a finding text (bounds the scrub's work)
 _SECRET = re.compile(
     r"""(?ix)
     (?P<k>password|passwd|pwd|api_key|apikey|token|secret)(?P<sep>\s*[=:]\s*)
     (?:''(?:[^']|'(?!'))*''|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|\S+)
     """
 )
-_USERINFO = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://[^/\s:@]*):[^/\s@]*@")
-_BEARER = re.compile(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]+")
+_USERINFO = re.compile(r"(?i)\b([a-z][a-z0-9+.-]{0,20}://[^/\s:@]{0,200}):[^\s]*@")
+_BEARER = re.compile(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{16,}")
 
 
 def scrub(text: str, secrets: Iterable[str] = ()) -> str:
     """Remove credentials from a text: the known secret values first (the catalogue password,
     whatever quoting an error message gives it), then ``key=value`` forms (libpq, quoted or
     DuckDB-doubled quotes), URL userinfo and bearer tokens."""
+    text = text[:MAX_DETAIL]
     for s in secrets:
         if s and len(s) >= 3:
             text = text.replace(s, "***")
@@ -305,8 +325,12 @@ def _history(reports_dir, floor: datetime) -> tuple[datetime | None, set]:
             started = _aware(doc["started_at"])
             if started < floor:
                 continue
-            if doc.get("releases_checked_until"):
-                anchor = max(anchor or floor, _aware(doc["releases_checked_until"]))
+            # A run whose missing releases never reached ntfy does not move the window: the
+            # next run checks them again.
+            unannounced = doc.get("missing_releases") and not doc.get("announced", False)
+            mark = "releases_checked_since" if unannounced else "releases_checked_until"
+            if doc.get(mark):
+                anchor = max(anchor or floor, _aware(doc[mark]))
             if doc.get("announced", False):
                 for step in doc.get("steps", []):
                     for f in step.get("findings", []):
