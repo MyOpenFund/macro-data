@@ -1,0 +1,115 @@
+from datetime import UTC, date, datetime, time
+
+import pytest
+
+from macro_data.timing import (
+    KnownAt,
+    ReleaseRule,
+    dates_agree,
+    end_of_day,
+    load_rules,
+    release_known_at,
+)
+
+RULES = load_rules()
+
+
+def utc(*a):
+    return datetime(*a, tzinfo=UTC)
+
+
+def test_dst_us():
+    a = release_known_at("bls", "cpi", date(2026, 2, 11), RULES)
+    b = release_known_at("bls", "cpi", date(2026, 3, 11), RULES)
+    assert a == KnownAt(utc(2026, 2, 11, 13, 30), "published", "release_rule")
+    assert b.at == utc(2026, 3, 11, 12, 30)
+
+
+def test_dst_eu():
+    a = release_known_at("eurostat", "euro_indicators", date(2026, 3, 3), RULES)
+    b = release_known_at("eurostat", "euro_indicators", date(2026, 3, 31), RULES)
+    assert a.at == utc(2026, 3, 3, 10, 0)
+    assert b.at == utc(2026, 3, 31, 9, 0)
+
+
+def test_effective_from_picks_latest():
+    rules = [
+        ReleaseRule("x", "r", time(8, 30), "America/New_York", date(1990, 1, 1), "https://a"),
+        ReleaseRule("x", "r", time(10, 0), "America/New_York", date(2020, 1, 1), "https://b"),
+    ]
+    assert release_known_at("x", "r", date(2019, 12, 31), rules).at == utc(2019, 12, 31, 13, 30)
+    assert release_known_at("x", "r", date(2020, 1, 2), rules).at == utc(2020, 1, 2, 15, 0)
+
+
+def test_no_rule_end_of_day():
+    k = release_known_at("nobody", "nothing", date(2026, 6, 15), RULES)
+    assert k == KnownAt(utc(2026, 6, 16, 3, 59, 59), "published", "date_end_of_day")
+
+
+def test_no_rule_uses_given_zone():
+    k = release_known_at("nobody", "nothing", date(2026, 6, 15), RULES, tz="Europe/Berlin")
+    assert k.at == utc(2026, 6, 15, 21, 59, 59)
+
+
+def test_calendar_time_wins():
+    cal = utc(2026, 2, 11, 13, 31)
+    k = release_known_at("bls", "cpi", date(2026, 2, 11), RULES, calendar_time=cal)
+    assert k == KnownAt(cal, "published", "release_calendar")
+
+
+def test_naive_refused():
+    with pytest.raises(ValueError):
+        KnownAt(datetime(2026, 1, 1, 12), "published", "release_rule")
+    with pytest.raises(ValueError):
+        release_known_at(
+            "bls", "cpi", date(2026, 2, 11), RULES, calendar_time=datetime(2026, 2, 11)
+        )
+
+
+def test_bad_basis_or_kind_refused():
+    with pytest.raises(ValueError):
+        KnownAt(utc(2026, 1, 1), "published", "guess")
+    with pytest.raises(ValueError):
+        KnownAt(utc(2026, 1, 1), "estimated", "release_rule")
+
+
+def test_known_at_normalised_to_utc():
+    from zoneinfo import ZoneInfo
+
+    k = KnownAt(
+        datetime(2026, 1, 1, 8, 30, tzinfo=ZoneInfo("America/New_York")),
+        "published",
+        "release_rule",
+    )
+    assert k.at.tzinfo is UTC and k.at == utc(2026, 1, 1, 13, 30)
+
+
+def test_end_of_day():
+    assert end_of_day(date(2026, 1, 15), "America/New_York") == utc(2026, 1, 16, 4, 59, 59)
+
+
+def test_dates_agree():
+    fri, mon, tue = date(2026, 12, 18), date(2026, 12, 21), date(2026, 12, 22)
+    assert dates_agree(mon, fri)
+    assert dates_agree(fri, mon)
+    assert not dates_agree(tue, fri)
+    assert dates_agree(tue, fri, tolerance_bdays=2)
+    assert dates_agree(fri, fri, tolerance_bdays=0)
+
+
+def test_rules_file_rows_have_sources():
+    assert RULES
+    for r in RULES:
+        assert r.source_url.startswith("https://")
+        assert r.local_time.tzinfo is None
+
+
+def test_duplicate_rule_refused(tmp_path):
+    p = tmp_path / "rules.toml"
+    row = (
+        '[[rule]]\nprovider="x"\nrelease="r"\nlocal_time="08:30"\ntz="America/New_York"\n'
+        'effective_from=1990-01-01\nsource_url="https://a"\n'
+    )
+    p.write_text(row + row)
+    with pytest.raises(ValueError):
+        load_rules(p)

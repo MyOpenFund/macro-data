@@ -1,0 +1,94 @@
+# Release-time rules: the official local time at which a release is published, by provider and
+# release, with the date from which the rule applies and the page that states it. Used when a
+# vintage carries a date only (ALFRED realtime_start, release archives). A row with a later
+# effective_from overrides an earlier one from that date on. Basis written on each row: release_rule.
+# Change a time only with its source; a change that moves a known_at earlier is a review item.
+
+[[rule]]
+provider = "bls"
+release = "cpi"
+local_time = "08:30"
+tz = "America/New_York"
+effective_from = 1990-01-01
+source_url = "https://www.bls.gov/schedule/news_release/cpi.htm"
+
+[[rule]]
+provider = "bls"
+release = "employment_situation"
+local_time = "08:30"
+tz = "America/New_York"
+effective_from = 1990-01-01
+source_url = "https://www.bls.gov/schedule/news_release/empsit.htm"
+
+[[rule]]
+provider = "bea"
+release = "gdp"
+local_time = "08:30"
+tz = "America/New_York"
+effective_from = 1990-01-01
+source_url = "https://www.bea.gov/news/schedule"
+
+[[rule]]
+provider = "bea"
+release = "personal_income"
+local_time = "08:30"
+tz = "America/New_York"
+effective_from = 1990-01-01
+source_url = "https://www.bea.gov/news/schedule"
+
+[[rule]]
+provider = "census"
+release = "retail_sales"
+local_time = "08:30"
+tz = "America/New_York"
+effective_from = 1990-01-01
+source_url = "https://www.census.gov/retail/index.html"
+
+[[rule]]
+provider = "fed"
+release = "g17"
+local_time = "09:15"
+tz = "America/New_York"
+effective_from = 1990-01-01
+source_url = "https://www.federalreserve.gov/releases/g17/"
+
+[[rule]]
+provider = "dol"
+release = "claims"
+local_time = "08:30"
+tz = "America/New_York"
+effective_from = 1990-01-01
+source_url = "https://www.dol.gov/ui/data.pdf"
+
+[[rule]]
+provider = "nyfed"
+release = "empire_state"
+local_time = "08:30"
+tz = "America/New_York"
+effective_from = 2001-07-01
+source_url = "https://www.newyorkfed.org/survey/empire/empiresurvey_overview"
+
+[[rule]]
+provider = "philly"
+release = "manufacturing_outlook"
+local_time = "08:30"
+tz = "America/New_York"
+effective_from = 1990-01-01
+source_url = "https://www.philadelphiafed.org/surveys-and-data/regional-economic-analysis/manufacturing-business-outlook-survey"
+
+[[rule]]
+provider = "eurostat"
+release = "euro_indicators"
+local_time = "11:00"
+tz = "Europe/Luxembourg"
+effective_from = 1990-01-01
+source_url = "https://ec.europa.eu/eurostat/news/release-calendar"
+
+# Information only: a daily nowcast's known_at uses date_end_of_day (spec §7), not this rule.
+[[rule]]
+provider = "cleveland"
+release = "nowcast"
+local_time = "10:00"
+tz = "America/New_York"
+effective_from = 2013-08-01
+source_url = "https://www.clevelandfed.org/indicators-and-data/inflation-nowcasting"
