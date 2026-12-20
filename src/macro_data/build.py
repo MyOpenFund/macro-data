@@ -67,12 +67,17 @@ VINTAGE_KINDS = {
     "eurostat": ("data",),
     "bundesbank": ("data",),
     "ecb_rtd": ("history",),
+    "philly_rtdsm": ("rtdsm",),
+    "philly_spf": ("spf",),
 }
+NEW_YORK = "America/New_York"
 # ECB Real-Time Database vintages carry Economic Bulletin dates: known at the end of that day.
 RTD_TZ = "Europe/Berlin"
 DEFAULT_KINDS = ("observations",)
 # Sources whose versions carry their own vintage day; one fetch per provider series.
-VINTAGE_DATED = frozenset({"alfred", "ecb_rtd"})
+VINTAGE_DATED = frozenset({"alfred", "ecb_rtd", "philly_rtdsm", "philly_spf"})
+# Sources whose archive request key is the provider key (one fetch per provider series).
+REQUEST_IS_KEY = frozenset({"alfred", "ecb_rtd"})
 MATCH_WINDOW_DAYS = 10
 EURO_PROVIDERS = frozenset({"eurostat", "ecb", "bundesbank"})
 # Spec §17 S2 (``initial_backfill``): in a series' first ALFRED vintage, only the latest period
@@ -397,7 +402,7 @@ def build_observations(
     attempts = []
     for fid, pages in groups:
         key = pages[0].request_key
-        if source_code in VINTAGE_DATED and key not in catalog.keys_for(source_code):
+        if source_code in REQUEST_IS_KEY and key not in catalog.keys_for(source_code):
             if key not in unknown:
                 unknown.add(key)
                 findings.append(Finding("unknown_series", key, f"{source_code}:{key}"))
@@ -475,6 +480,13 @@ def build_observations(
                 known = v.known
             elif v.vintage_day is not None and source_code == "ecb_rtd":
                 known = KnownAt(end_of_day(v.vintage_day, RTD_TZ), "published", "bulletin_date")
+            elif v.vintage_day is not None and source_code == "philly_rtdsm":
+                eod = end_of_day(v.vintage_day, NEW_YORK)
+                known = KnownAt(eod, "published", "vintage_month_end")
+            elif v.vintage_day is not None and source_code == "philly_spf":
+                # official News Release Date, no time stated: end of that day (spec §17 B2)
+                eod = end_of_day(v.vintage_day, NEW_YORK)
+                known = KnownAt(eod, "published", "release_calendar")
             elif v.vintage_day is not None:
                 known = _time_of(
                     entry.release_id,
@@ -523,7 +535,8 @@ def build_observations(
             if last_known is not None and known.at <= last_known:
                 known = _later_than(v, entry.release_id, rules, source_code, last_known)
             backfill_flag = bool(
-                v.vintage_day is not None
+                source_code != "philly_spf"  # survey rounds are forecasts, not history
+                and v.vintage_day is not None
                 and v.vintage_day == first_vintage.get(key)
                 and v.period_start < first_vintage_top[key]
             )
