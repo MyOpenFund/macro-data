@@ -12,21 +12,39 @@ timezone-aware; a naive datetime raises `ValueError`.
 
 | Name | Signature | Returns |
 |---|---|---|
-| `series_asof` | `(store, series_id, as_of, *, allow_tier_c=False, catalog_as_of=None, divergence_tolerance=0.005)` | one row per period as known at `as_of`: `period, period_start, value, status, known_at, known_at_basis, pit_tier, source_code` |
-| `first_release` | `(store, series_id, *, as_of=None, catalog_as_of=None)` | the first published value of every period, same columns |
-| `vintage_matrix` | `(store, series_id, start, end, *, as_of=None, catalog_as_of=None)` | column `period`, then one column per vintage date in `[start, end]` |
+| `series_asof` | `(store, series_id, as_of, *, allow_tier_c=False, divergence_tolerance=0.005)` | one row per period as known at `as_of`: `period, period_start, value, status, known_at, known_at_basis, pit_tier, source_code, initial_backfill, observed_at` |
+| `first_release` | `(store, series_id, *, as_of=None)` | the first published value of every period, same columns; the entry's first-release source wins; `initial_backfill` rows excluded |
+| `vintage_matrix` | `(store, series_id, start, end, *, as_of=None)` | column `period`, then one column per vintage date in `[start, end]` (provider zone) |
 | `releases` | `(store, start, end, *, source_code=None, as_of=None)` | `macro_releases` rows with a reference period starting in `[start, end]` |
 | `catalog` | `(store, *, as_of=None, **filters)` | `macro_series` rows |
 | `surprises` | `(store, *, series_id=None, release_id=None, method, as_of)` | reserved: arrives with the surprise models |
+| `known_at_kind_effective` | `(basis) -> "published" \| "estimated" \| "collected"` | the spec's three-way kind for a `known_at_basis` (spec §17 S7) |
 | `SegmentDivergence` | warning class | two providers of one series disagree on common periods |
 | `TierCWarning` | warning class | the result holds tier-C (latest-only) values |
-| `RuleVersionFallback` | warning class | the catalogue's rule version has no published rows yet; an older one was read |
+| `RuleVersionNotPublished` | warning class | the catalogue's rule version has no published rows yet: nothing read for that provider series |
 
 Rules: tier-C rows are refused unless `allow_tier_c=True` (then labelled and warned; never for
-confirmatory backtests); only the highest `rule_version` listed in the catalogue per provider
-series is read, and the segments of the latest catalogue sync; the catalogue is read as currently
-known (`catalog_as_of`); vintage dates are `known_at` in the provider's zone; providers are never
+confirmatory backtests); vintage dates are `known_at` in the provider's zone; providers are never
 merged.
+
+**Metadata read latest (spec §17 B3).** The catalogue and the current `rule_version` per provider
+series are system knowledge: every read, also of the past, uses the latest catalogue sync and the
+highest rule version it lists. Observations, releases and surprises stay strictly as of `as_of`.
+Every result carries `metadata_basis = latest` in its schema metadata.
+
+**Superseded rule versions (spec §17 S1).** Rows of an older `rule_version` stay in the store for
+audit. Only `macro_data.read` (and the impact-lab plugin built on it) filters them; a generic
+open-data-store read, the MCP or a SQL query sees every rule version and must filter on the
+catalogue's `rule_version` itself.
+
+## Mapping to impact-lab (spec §17 S9)
+
+| macro-data | impact-lab |
+|---|---|
+| `series_asof` / `first_release` rows | `SeriesFrame`: `valid_date` = `period_start`, `observed_at`, `known_at` |
+| `macro_releases`, `macro_surprises` rows | `EventSource`: `event_time` = `released_at` |
+| `pit_tier`, `known_at_basis` (through `known_at_kind_effective`), `initial_backfill` | frame metadata |
+| `metadata_basis = latest` | disclosed with every frame |
 
 ## `macro_data.contracts`
 

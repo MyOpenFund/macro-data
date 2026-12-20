@@ -4,12 +4,12 @@ from macro_data import contracts, read, sources, vocab
 
 SIGNATURES = {
     read.series_asof: "(store, series_id: 'str', as_of: 'datetime', *, allow_tier_c: 'bool' = "
-    "False, catalog_as_of: 'datetime | None' = None, divergence_tolerance: 'float' = 0.005) -> "
+    "False, divergence_tolerance: 'float' = 0.005) -> 'pa.Table'",
+    read.first_release: "(store, series_id: 'str', *, as_of: 'datetime | None' = None) -> "
     "'pa.Table'",
-    read.first_release: "(store, series_id: 'str', *, as_of: 'datetime | None' = None, "
-    "catalog_as_of: 'datetime | None' = None) -> 'pa.Table'",
     read.vintage_matrix: "(store, series_id: 'str', start: 'date', end: 'date', *, as_of: "
-    "'datetime | None' = None, catalog_as_of: 'datetime | None' = None) -> 'pa.Table'",
+    "'datetime | None' = None) -> 'pa.Table'",
+    read.known_at_kind_effective: "(basis: 'str') -> 'str'",
     read.releases: "(store, start: 'date', end: 'date', *, source_code: 'str | None' = None, "
     "as_of: 'datetime | None' = None) -> 'pa.Table'",
     read.catalog: "(store, *, as_of: 'datetime | None' = None, **filters) -> 'pa.Table'",
@@ -26,7 +26,7 @@ def test_public_api_contract():
         assert str(inspect.signature(fn)) == sig, fn.__name__
     assert issubclass(read.SegmentDivergence, UserWarning)
     assert issubclass(read.TierCWarning, UserWarning)
-    assert issubclass(read.RuleVersionFallback, UserWarning)
+    assert issubclass(read.RuleVersionNotPublished, UserWarning)
     for name in (
         "MACRO_SERIES",
         "MACRO_OBSERVATIONS",

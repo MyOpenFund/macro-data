@@ -1,19 +1,28 @@
-"""Point-in-time read helpers (spec §6.1–6.2, §10; plan Task 11). Public surface: see
+"""Point-in-time read helpers (spec §6.1–6.2, §10, §17; plan Task 11). Public surface: see
 ``docs/PUBLIC_API.md``.
 
-Every read goes through open-data-store's ``Store.read_asof`` (bound parameters, never SQL built
-from caller input), so no read sees a row whose ``known_at`` is after ``as_of``. Macro rules on
-top of it:
+Every read of values goes through open-data-store's ``Store.read_asof`` with ``as_of`` (bound
+parameters, never SQL built from caller input), so no helper returns an observation, release or
+surprise whose ``known_at`` is after ``as_of``. Macro rules on top of it:
 
-- **Segments.** A ``series_id`` is served by dated provider segments (``macro_series``
-  ``segment_from``/``segment_to``, by vintage date): ``series_asof`` reads the provider whose
-  segment covers the ``as_of`` date; ``first_release`` and ``vintage_matrix`` keep each version
-  from the provider whose segment covers that version's ``known_at`` date. Two providers are
-  never merged: where a neighbouring provider also has values for the same periods, they are
-  compared and a ``SegmentDivergence`` warning is raised beyond ``divergence_tolerance``.
-- **Rule version.** Per provider series only rows of the latest ``rule_version`` listed in
-  ``macro_series`` are read. The catalogue is metadata, read as currently known (``catalog_as_of``,
-  default now): a later rule version corrects how ``known_at`` was derived, it reveals no value.
+- **Metadata is system knowledge, read latest (spec §17 B3).** The catalogue (``macro_series``)
+  and the current ``rule_version`` per provider series are read as currently known, also for
+  reads of the past: catalogue rows carry their sync time, and a later rule version corrects how
+  ``known_at`` was derived without revealing any value. Every result says so in its schema
+  metadata (``metadata_basis = latest``).
+- **Rule version.** Only rows of the highest ``rule_version`` the catalogue lists for a provider
+  series are read. When none of them is published yet (a rule bump between ``catalog sync`` and
+  ``publish``), the provider series reads as empty with a ``RuleVersionNotPublished`` warning:
+  never an older rule's rows.
+- **Segments.** A series is served by dated provider segments (by vintage date, the latest
+  catalogue sync's segments): ``series_asof`` reads the provider whose segment covers the
+  ``as_of`` date; ``first_release`` and ``vintage_matrix`` keep each version from the provider whose
+  segment covers that version's date. Vintage dates are ``known_at`` in the provider's zone.
+  Providers are never merged; where a neighbouring provider has values for the same periods,
+  they are compared and a ``SegmentDivergence`` warning is raised beyond the tolerance.
+- **First releases (spec §17 S2, S5).** ``first_release`` prefers the entry's
+  ``first_release_source`` (e.g. Eurostat news releases for flashes) when it has the period, and
+  excludes ``initial_backfill`` rows (history carried by a series' first ALFRED vintage).
 - **Tiers.** Tier-C rows are excluded unless ``allow_tier_c=True``; then, for periods with no row
   known at ``as_of``, the earliest captured value is returned, labelled ``C``, with a
   ``TierCWarning``. Never for confirmatory backtests.
@@ -33,13 +42,15 @@ import pyarrow as pa
 
 from macro_data.contracts import MACRO_OBSERVATIONS, MACRO_RELEASES, MACRO_SERIES
 from macro_data.timing import DEFAULT_TZ, PROVIDER_TZ
+from macro_data.vocab import ESTIMATED_BASES, KNOWN_AT_BASES
 
 __all__ = [
-    "RuleVersionFallback",
+    "RuleVersionNotPublished",
     "SegmentDivergence",
     "TierCWarning",
     "catalog",
     "first_release",
+    "known_at_kind_effective",
     "releases",
     "series_asof",
     "surprises",
@@ -47,17 +58,8 @@ __all__ = [
 ]
 
 DIVERGENCE_TOLERANCE = 0.005  # median relative difference over common periods
+METADATA_BASIS = {b"metadata_basis": b"latest"}
 
-SERIES_COLUMNS = (
-    "period",
-    "period_start",
-    "value",
-    "status",
-    "known_at",
-    "known_at_basis",
-    "pit_tier",
-    "source_code",
-)
 _SCHEMA = pa.schema(
     [
         ("period", pa.string()),
@@ -68,7 +70,10 @@ _SCHEMA = pa.schema(
         ("known_at_basis", pa.string()),
         ("pit_tier", pa.string()),
         ("source_code", pa.string()),
-    ]
+        ("initial_backfill", pa.bool_()),
+        ("observed_at", pa.timestamp("us", tz="UTC")),
+    ],
+    metadata=METADATA_BASIS,
 )
 
 
@@ -76,12 +81,24 @@ class SegmentDivergence(UserWarning):
     """Two providers of one series disagree on common periods (units, scale, rounding)."""
 
 
-class RuleVersionFallback(UserWarning):
-    """The catalogue's rule version has no published rows yet: an older one is read."""
+class RuleVersionNotPublished(UserWarning):
+    """The catalogue's rule version has no published rows yet for a provider series."""
 
 
 class TierCWarning(UserWarning):
     """The result holds tier-C values: latest-only history, not point-in-time."""
+
+
+def known_at_kind_effective(basis: str) -> str:
+    """The spec's three-way kind for a ``known_at_basis``: ``published`` (official time),
+    ``estimated`` (rule-based time) or ``collected`` (our capture time) (spec §17 S7)."""
+    if basis not in KNOWN_AT_BASES:
+        raise ValueError(f"unknown known_at_basis {basis!r}")
+    if basis in ESTIMATED_BASES:
+        return "estimated"
+    if basis in ("fetch_time", "backfill_fetch"):
+        return "collected"
+    return "published"
 
 
 def _aware(t: datetime | None, what: str) -> datetime:
@@ -92,17 +109,13 @@ def _aware(t: datetime | None, what: str) -> datetime:
     return t.astimezone(UTC)
 
 
-def _segments(store, series_id: str, catalog_as_of: datetime | None) -> list[dict]:
+def _segments(store, series_id: str) -> list[dict]:
+    """Segments of the latest catalogue sync, each with the highest rule_version ever listed."""
     rows = store.read_asof(
-        MACRO_SERIES.table_name,
-        _aware(catalog_as_of, "catalog_as_of"),
-        filters={"series_id": series_id},
+        MACRO_SERIES.table_name, datetime.now(UTC), filters={"series_id": series_id}
     ).to_pylist()
     if not rows:
         raise KeyError(f"unknown series_id {series_id!r} (not in macro_series)")
-    # Each catalogue sync is a new valid_date: the latest sync lists the current segments; the
-    # highest rule_version ever listed for a provider series is the one to read (rules only move
-    # forward), whatever day it was synced.
     latest_sync = max(r["valid_date"] for r in rows)
     top_rule: dict[tuple[str, str], int] = {}
     for r in rows:
@@ -111,6 +124,7 @@ def _segments(store, series_id: str, catalog_as_of: datetime | None) -> list[dic
     current = [dict(r) for r in rows if r["valid_date"] == latest_sync]
     for r in current:
         r["rule_version"] = top_rule[(r["source_code"], r["provider_key"])]
+        r["first_release_only"] = r["source_code"] == r.get("first_release_source")
     current.sort(key=lambda r: r["segment_from"] or date.min)
     return current
 
@@ -121,49 +135,38 @@ def _covers(seg: dict, day: date) -> bool:
     )
 
 
-def _rule_version(store, seg: dict) -> int:
-    """The catalogue's rule version when its rows are published, else the highest published one
-    (a rule bump between ``catalog sync`` and ``publish``), with a warning. Read as currently
-    known: a rule version is metadata, not a value."""
-    filters = {"source_code": seg["source_code"], "provider_key": seg["provider_key"]}
-    present = store.read_asof(
-        MACRO_OBSERVATIONS.table_name,
-        datetime.now(UTC),
-        filters=filters,
-        columns=["rule_version"],
-    )["rule_version"].to_pylist()
-    have = sorted(set(present))
-    if not have or seg["rule_version"] in have:
-        return seg["rule_version"]
-    usable = [v for v in have if v <= seg["rule_version"]] or have
-    warnings.warn(
-        f"{seg['source_code']}:{seg['provider_key']}: rule_version {seg['rule_version']} not "
-        f"published yet; reading {usable[-1]}",
-        RuleVersionFallback,
-        stacklevel=4,
-    )
-    return usable[-1]
-
-
-def _versions(store, seg: dict, as_of: datetime) -> list[dict]:
-    """Every version of one provider series known at as_of, latest rule version only."""
-    return store.read_asof(
-        MACRO_OBSERVATIONS.table_name,
-        as_of,
-        filters={
-            "source_code": seg["source_code"],
-            "provider_key": seg["provider_key"],
-            "rule_version": _rule_version(store, seg),
-        },
-        vintages=True,
-    ).to_pylist()
+def _local_day(source_code: str, t: datetime) -> date:
+    return t.astimezone(ZoneInfo(PROVIDER_TZ.get(source_code, DEFAULT_TZ))).date()
 
 
 def _day(r: dict) -> date:
     """A version's vintage date: its known_at in the provider's zone (an end-of-day time in
     Chicago or New York falls on the next UTC day)."""
-    zone = PROVIDER_TZ.get(r["source_code"], DEFAULT_TZ)
-    return r["known_at"].astimezone(ZoneInfo(zone)).date()
+    return _local_day(r["source_code"], r["known_at"])
+
+
+def _versions(store, seg: dict, as_of: datetime) -> list[dict]:
+    """Every version of one provider series known at as_of, catalogue rule version only."""
+    filters = {
+        "source_code": seg["source_code"],
+        "provider_key": seg["provider_key"],
+        "rule_version": seg["rule_version"],
+    }
+    rows = store.read_asof(
+        MACRO_OBSERVATIONS.table_name, as_of, filters=filters, vintages=True
+    ).to_pylist()
+    if not rows:
+        published = store.read_asof(
+            MACRO_OBSERVATIONS.table_name, datetime.now(UTC), filters=filters, limit=1
+        )
+        if published.num_rows == 0:
+            warnings.warn(
+                f"{seg['source_code']}:{seg['provider_key']}: rule_version {seg['rule_version']}"
+                " has no published rows; nothing read",
+                RuleVersionNotPublished,
+                stacklevel=4,
+            )
+    return rows
 
 
 def _latest(rows: list[dict]) -> dict[date, dict]:
@@ -186,6 +189,8 @@ def _table(rows: list[dict]) -> pa.Table:
                 "known_at_basis": r["known_at_basis"],
                 "pit_tier": r["pit_tier"],
                 "source_code": r["source_code"],
+                "initial_backfill": r["initial_backfill"],
+                "observed_at": r["observed_at"],
             }
             for r in rows
         ],
@@ -218,20 +223,17 @@ def series_asof(
     as_of: datetime,
     *,
     allow_tier_c: bool = False,
-    catalog_as_of: datetime | None = None,
     divergence_tolerance: float = DIVERGENCE_TOLERANCE,
 ) -> pa.Table:
     """The series as it was known at ``as_of``: one row per period, latest version then."""
     as_of = _aware(as_of, "as_of")
-    segs = _segments(store, series_id, catalog_as_of)
-    zone = PROVIDER_TZ.get(segs[0]["source_code"], DEFAULT_TZ)
-    covering = [s for s in segs if _covers(s, as_of.astimezone(ZoneInfo(zone)).date())]
+    segs = [s for s in _segments(store, series_id) if not s["first_release_only"]]
+    covering = [s for s in segs if _covers(s, _local_day(s["source_code"], as_of))]
     if not covering:
         return _table([])
     seg = covering[0]
     versions = _versions(store, seg, as_of)
-    known = [r for r in versions if r["pit_tier"] != "C"]
-    latest = {d: r for d, r in _latest(known).items()}
+    latest = _latest([r for r in versions if r["pit_tier"] != "C"])
     for other in segs:
         if other is seg:
             continue
@@ -243,8 +245,7 @@ def series_asof(
         _check_divergence(latest, theirs, names, divergence_tolerance)
     rows = [r for r in latest.values() if r["status"] != "withdrawn"]
     if allow_tier_c:
-        now = datetime.now(UTC)
-        later_c = [r for r in _versions(store, seg, now) if r["pit_tier"] == "C"]
+        later_c = [r for r in _versions(store, seg, datetime.now(UTC)) if r["pit_tier"] == "C"]
         first_c: dict[date, dict] = {}
         for r in sorted(later_c, key=lambda r: r["known_at"]):
             first_c.setdefault(r["valid_date"], r)
@@ -260,44 +261,49 @@ def series_asof(
     return _table(rows)
 
 
-def _by_segment(store, series_id: str, as_of: datetime, catalog_as_of) -> list[dict]:
-    """Versions known at as_of, each kept only from the provider whose segment covers it."""
-    out = []
-    for seg in _segments(store, series_id, catalog_as_of):
+def _by_segment(store, series_id: str, as_of: datetime) -> tuple[list[dict], list[dict]]:
+    """(revision versions, first-release-source versions) known at as_of; a revision version is
+    kept only from the provider whose segment covers its vintage date."""
+    revision, first_source = [], []
+    for seg in _segments(store, series_id):
         for r in _versions(store, seg, as_of):
-            if r["pit_tier"] != "C" and _covers(seg, _day(r)):
-                out.append(r)
-    return out
+            if r["pit_tier"] == "C":
+                continue
+            if seg["first_release_only"]:
+                first_source.append(r)
+            elif _covers(seg, _day(r)):
+                revision.append(r)
+    return revision, first_source
 
 
-def first_release(
-    store, series_id: str, *, as_of: datetime | None = None, catalog_as_of: datetime | None = None
-) -> pa.Table:
-    """The first published value of every period (flash when there is one), known at as_of."""
-    as_of = _aware(as_of, "as_of")
+def _first_per_period(rows: list[dict]) -> dict[date, dict]:
     first: dict[date, dict] = {}
-    for r in sorted(
-        _by_segment(store, series_id, as_of, catalog_as_of), key=lambda r: r["known_at"]
-    ):
-        if r["status"] != "withdrawn":
+    for r in sorted(rows, key=lambda r: r["known_at"]):
+        if r["status"] != "withdrawn" and not r["initial_backfill"]:
             first.setdefault(r["valid_date"], r)
+    return first
+
+
+def first_release(store, series_id: str, *, as_of: datetime | None = None) -> pa.Table:
+    """The first published value of every period (flash when there is one), known at as_of.
+
+    The entry's first-release source wins where it has the period; ``initial_backfill`` rows
+    are never a first release."""
+    as_of = _aware(as_of, "as_of")
+    revision, first_source = _by_segment(store, series_id, as_of)
+    first = _first_per_period(revision)
+    first.update(_first_per_period(first_source))
     return _table(list(first.values()))
 
 
 def vintage_matrix(
-    store,
-    series_id: str,
-    start: date,
-    end: date,
-    *,
-    as_of: datetime | None = None,
-    catalog_as_of: datetime | None = None,
+    store, series_id: str, start: date, end: date, *, as_of: datetime | None = None
 ) -> pa.Table:
     """Periods × vintages: column ``period``, then one column per vintage date in [start, end]
-    (ISO date), holding each period's value as known at the end of that vintage's last change
-    that day. A null cell: not published (or withdrawn) in that vintage."""
+    (ISO date, provider zone), holding each period's value as known after that day's last
+    change. A null cell: not published (or withdrawn) in that vintage."""
     as_of = _aware(as_of, "as_of")
-    rows = _by_segment(store, series_id, as_of, catalog_as_of)
+    rows, _ = _by_segment(store, series_id, as_of)
     stamps: dict[date, datetime] = {}
     for r in rows:
         d = _day(r)
@@ -307,9 +313,7 @@ def vintage_matrix(
     for r in sorted(rows, key=lambda r: r["known_at"]):
         per_period[r["valid_date"]].append(r)
     periods = sorted(per_period)
-    cols: dict[str, list] = {
-        "period": [per_period[p][0]["period"] for p in periods],
-    }
+    cols: dict[str, list] = {"period": [per_period[p][0]["period"] for p in periods]}
     for d in sorted(stamps):
         t = stamps[d]
         col = []
@@ -318,10 +322,8 @@ def vintage_matrix(
             last = seen[-1] if seen else None
             col.append(None if last is None or last["status"] == "withdrawn" else last["value"])
         cols[d.isoformat()] = col
-    schema = pa.schema(
-        [("period", pa.string())] + [(k, pa.float64()) for k in cols if k != "period"]
-    )
-    return pa.table(cols, schema=schema)
+    fields = [("period", pa.string())] + [(k, pa.float64()) for k in cols if k != "period"]
+    return pa.table(cols, schema=pa.schema(fields, metadata=METADATA_BASIS))
 
 
 def releases(
@@ -335,16 +337,17 @@ def releases(
     """Release events with a reference period starting in [start, end], as known at as_of."""
     as_of = _aware(as_of, "as_of")
     if not store.is_published(MACRO_RELEASES.table_name):
-        return MACRO_RELEASES.schema.empty_table()
+        return MACRO_RELEASES.schema.empty_table().replace_schema_metadata(METADATA_BASIS)
     filters = {"source_code": source_code} if source_code else None
     t = store.read_asof(MACRO_RELEASES.table_name, as_of, filters=filters)
     rows = [r for r in t.to_pylist() if start <= r["valid_date"] <= end]
     rows.sort(key=lambda r: (r["valid_date"], r["release_id"], r["round"]))
-    return pa.Table.from_pylist(rows, schema=t.schema)
+    out = pa.Table.from_pylist(rows, schema=t.schema)
+    return out.replace_schema_metadata({**(t.schema.metadata or {}), **METADATA_BASIS})
 
 
 def catalog(store, *, as_of: datetime | None = None, **filters) -> pa.Table:
-    """``macro_series`` rows as known at as_of; ``filters`` = column=value (bound parameters)."""
+    """``macro_series`` rows as known at as_of (default now); ``filters`` = column=value."""
     return store.read_asof(MACRO_SERIES.table_name, _aware(as_of, "as_of"), filters=filters or None)
 
 

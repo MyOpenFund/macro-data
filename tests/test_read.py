@@ -250,13 +250,13 @@ def test_rule_bump_across_two_syncs_reads_new_rule_only(tmp_path):
         assert m.column_names == ["period", "2026-01-20"]
 
 
-def test_rule_listed_but_unpublished_falls_back_with_warning(tmp_path):
+def test_rule_listed_but_unpublished_reads_empty_with_warning(tmp_path):
     rows = [obs("GDPC1", Q3, 100.0, utc(2026, 1, 10), rule=1)]
     syncs = [(date(2026, 2, 2), utc(2026, 2, 2), 2)]
     with _store_with_syncs(tmp_path, "s", rows, syncs) as store:
-        with pytest.warns(read.RuleVersionFallback):
+        with pytest.warns(read.RuleVersionNotPublished):
             t = read.series_asof(store, "us_gdp_real", utc(2026, 3, 1))
-        assert values(t) == [("2008Q3", 100.0)]
+        assert values(t) == []  # never the older rule's rows
 
 
 def test_vintage_dates_are_provider_local(tmp_path):
@@ -265,3 +265,71 @@ def test_vintage_dates_are_provider_local(tmp_path):
     with make_store(tmp_path, "s", rows) as store:
         m = read.vintage_matrix(store, "us_gdp_real", date(2008, 10, 30), date(2008, 10, 30))
     assert m.column_names == ["period", "2008-10-30"]
+
+
+def test_past_asof_uses_latest_catalog(tmp_path):
+    # the catalogue was synced in 2026; a read as of 2008 still finds the series
+    with make_store(tmp_path, "s", ROWS) as store:
+        t = read.series_asof(store, "us_gdp_real", utc(2008, 11, 1))
+        assert values(t) == [("2008Q3", 100.0)]
+        assert t.schema.metadata[b"metadata_basis"] == b"latest"
+        assert (
+            read.first_release(store, "us_gdp_real").schema.metadata[b"metadata_basis"] == b"latest"
+        )
+
+
+ROUND = load_catalog(
+    [],
+    generated=[
+        CatalogEntry(
+            series_id="us_gdp_real",
+            title="GDP",
+            area="us",
+            concept="gdp",
+            unit="u",
+            frequency="Q",
+            segments=(
+                Segment("alfred", "GDPC1", None, None),
+                Segment("philly_rtdsm", "ROUTPUT_FIRST", None, None),
+            ),
+            pit_tier="A",
+            first_release_source="philly_rtdsm",
+        )
+    ],
+)
+
+
+def test_first_release_uses_round_source(tmp_path):
+    rows = [
+        obs("GDPC1", Q3, 100.0, utc(2008, 10, 30, 12, 30), tier="A"),
+        obs("ROUTPUT_FIRST", Q3, 99.5, utc(2008, 10, 30, 12, 30), source="philly_rtdsm"),
+        obs("GDPC1", Q4, 99.0, utc(2009, 1, 30, 13, 30)),
+    ]
+    with make_store(tmp_path, "s", rows, cat=ROUND) as store:
+        got = [
+            (r["period"], r["value"], r["source_code"])
+            for r in read.first_release(store, "us_gdp_real").to_pylist()
+        ]
+        assert got == [("2008Q3", 99.5, "philly_rtdsm"), ("2008Q4", 99.0, "alfred")]
+        # series_asof reads the revision source only
+        assert values(read.series_asof(store, "us_gdp_real", utc(2009, 6, 1))) == [
+            ("2008Q3", 100.0),
+            ("2008Q4", 99.0),
+        ]
+
+
+def test_first_release_excludes_initial_backfill(tmp_path):
+    rows = [dict(obs("GDPC1", Q3, 100.0, utc(2008, 10, 30, 12, 30)), initial_backfill=True)]
+    rows.append(obs("GDPC1", Q3, 101.0, utc(2008, 11, 25, 13, 30)))
+    with make_store(tmp_path, "s", rows) as store:
+        assert values(read.first_release(store, "us_gdp_real")) == [("2008Q3", 101.0)]
+
+
+def test_known_at_kind_effective():
+    assert read.known_at_kind_effective("release_calendar") == "published"
+    assert read.known_at_kind_effective("release_rule") == "estimated"
+    assert read.known_at_kind_effective("vintage_month_end") == "estimated"
+    assert read.known_at_kind_effective("fetch_time") == "collected"
+    assert read.known_at_kind_effective("backfill_fetch") == "collected"
+    with pytest.raises(ValueError):
+        read.known_at_kind_effective("guess")
