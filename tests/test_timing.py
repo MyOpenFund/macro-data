@@ -152,3 +152,32 @@ def test_duplicate_rule_refused(tmp_path):
     p.write_text(row + 'note="x"\n')
     with pytest.raises(ValueError):
         load_rules(p)
+
+
+def test_h15_point_known_next_business_day():
+    k = release_known_at("fed", "h15", date(2026, 12, 17), RULES)
+    assert k.at == utc(2026, 12, 18, 21, 30) and k.basis == "release_rule"
+    # Friday before a Monday holiday (Martin Luther King Jr. Day 2026-01-19) → Tuesday
+    assert release_known_at("fed", "h15", date(2026, 1, 16), RULES).at.date() == date(2026, 1, 20)
+
+
+def test_ecb_curve_thursday_known_friday_and_target_holidays():
+    k = release_known_at("ecb", "yield_curve", date(2026, 12, 17), RULES)
+    assert k.at == utc(2026, 12, 18, 11, 0)
+    # Christmas Eve 2026 (Thursday): 25 and 26 Dec are TARGET holidays → Monday 28 Dec
+    k = release_known_at("ecb", "yield_curve", date(2026, 12, 24), RULES)
+    assert k.at == utc(2026, 12, 28, 11, 0)
+
+
+def test_treasury_same_day_evening():
+    assert release_known_at("treasury", "yield_curve", date(2026, 7, 1), RULES).at == utc(
+        2026, 7, 1, 22, 0
+    )
+
+
+def test_dates_agree_skips_holidays():
+    # Thanksgiving 2026-11-26: Wednesday to Friday is one US federal business day
+    assert dates_agree(date(2026, 11, 25), date(2026, 11, 27))
+    assert not dates_agree(date(2026, 11, 25), date(2026, 11, 27), calendar="target")
+    # Good Friday 2026-04-03 and Easter Monday 04-06 are TARGET holidays
+    assert dates_agree(date(2026, 4, 2), date(2026, 4, 7), calendar="target")

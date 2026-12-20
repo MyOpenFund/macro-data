@@ -63,6 +63,7 @@ DEFAULT_KIND = "observations"
 # Sources whose versions carry their own vintage day; one fetch per provider series.
 VINTAGE_DATED = frozenset({"alfred"})
 MATCH_WINDOW_DAYS = 10
+EURO_PROVIDERS = frozenset({"eurostat", "ecb", "bundesbank"})
 # Spec §17 S2: a value in a series' first ALFRED vintage whose period ended more than this many
 # days before that vintage was released long before ALFRED recorded it: ``initial_backfill``.
 # About one release cycle plus the usual publication lag, by frequency.
@@ -149,7 +150,8 @@ def _time_of(
     near = [d for d in days if abs((d - day).days) <= window]
     if near:
         cal_day = min(near, key=lambda d: (abs((d - day).days), -d.toordinal()))
-        if not dates_agree(day, cal_day, tolerance_bdays):
+        bcal = "target" if provider in EURO_PROVIDERS else "us_federal"
+        if not dates_agree(day, cal_day, tolerance_bdays, calendar=bcal):
             findings.append(
                 Finding(
                     "vintage_date_mismatch",

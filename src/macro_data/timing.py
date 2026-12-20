@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Literal
 from zoneinfo import ZoneInfo
 
+from macro_data.business_days import CALENDARS, add_business_days, is_business_day
 from macro_data.vocab import KNOWN_AT_BASES
 
 __all__ = [
@@ -85,9 +86,16 @@ class ReleaseRule:
     tz: str
     effective_from: date
     source_url: str
+    # Publication on the n-th business day after the given day (curves: the observation day).
+    offset_bdays: int = 0
+    business_calendar: str = "us_federal"
 
     def __post_init__(self) -> None:
         ZoneInfo(self.tz)  # raises on an unknown zone
+        if self.business_calendar not in CALENDARS:
+            raise ValueError(f"business_calendar must be one of {CALENDARS}")
+        if self.offset_bdays < 0:
+            raise ValueError("offset_bdays must be >= 0")
         if self.local_time.tzinfo is not None:
             raise ValueError("local_time is a wall-clock time; the zone goes in tz")
         if not self.source_url.startswith("https://"):
@@ -104,9 +112,12 @@ def load_rules(path: Path | None = None) -> list[ReleaseRule]:
     out: list[ReleaseRule] = []
     seen: set[tuple[str, str, date]] = set()
     fields = {"provider", "release", "local_time", "tz", "effective_from", "source_url"}
+    optional = {"offset_bdays", "business_calendar"}
     for r in rows:
-        if set(r) != fields:
-            raise ValueError(f"release rule {r}: needs exactly the keys {sorted(fields)}")
+        if not fields <= set(r) or set(r) - fields - optional:
+            raise ValueError(
+                f"release rule {r}: needs the keys {sorted(fields)} (optional {sorted(optional)})"
+            )
         eff = r["effective_from"]
         if not isinstance(eff, date) or isinstance(eff, datetime):
             raise ValueError(f"release rule {r}: effective_from must be a TOML date")
@@ -117,6 +128,8 @@ def load_rules(path: Path | None = None) -> list[ReleaseRule]:
             tz=r["tz"],
             effective_from=eff,
             source_url=r["source_url"],
+            offset_bdays=int(r.get("offset_bdays", 0)),
+            business_calendar=r.get("business_calendar", "us_federal"),
         )
         key = (rule.provider, rule.release, rule.effective_from)
         if key in seen:
@@ -172,30 +185,37 @@ def release_known_at(
     ]
     if in_force:
         rule = max(in_force, key=lambda r: r.effective_from)
-        return KnownAt(_local(day, rule.local_time, rule.tz), "published", "release_rule")
+        pub = add_business_days(day, rule.offset_bdays, rule.business_calendar)
+        return KnownAt(_local(pub, rule.local_time, rule.tz), "published", "release_rule")
     return KnownAt(end_of_day(day, zone), "published", "date_end_of_day")
 
 
-def _business_days_between(a: date, b: date) -> int:
-    """Weekdays in (min, max]: Friday to Monday is 1."""
+def _business_days_between(a: date, b: date, calendar: str) -> int:
+    """Business days in (min, max]: Friday to Monday is 1."""
     lo, hi = min(a, b), max(a, b)
     n, d = 0, lo
     while d < hi:
         d += timedelta(days=1)
-        if d.weekday() < 5:
+        if is_business_day(d, calendar):
             n += 1
     return n
 
 
-def dates_agree(alfred_day: date, calendar_day: date, tolerance_bdays: int = 1) -> bool:
-    """True when the two dates are at most ``tolerance_bdays`` business days apart.
+def dates_agree(
+    alfred_day: date,
+    calendar_day: date,
+    tolerance_bdays: int = 1,
+    calendar: Literal["us_federal", "target"] = "us_federal",
+) -> bool:
+    """True when the two dates are at most ``tolerance_bdays`` business days apart, on the US
+    federal calendar (US providers) or TARGET (euro-area providers).
 
     Two different dates are always at least 1 apart (a weekend date never matches Friday at
-    tolerance 0). Holidays count as business days, which errs toward reporting a mismatch.
+    tolerance 0).
     """
     if tolerance_bdays < 0:
         raise ValueError("tolerance_bdays must be >= 0")
-    n = _business_days_between(alfred_day, calendar_day)
+    n = _business_days_between(alfred_day, calendar_day, calendar)
     if alfred_day != calendar_day:
         n = max(n, 1)
     return n <= tolerance_bdays
