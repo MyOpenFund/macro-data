@@ -30,7 +30,7 @@ from macro_data.adapters.philly import PhillyAdapter
 from macro_data.adapters.sdmx import EcbRtdAdapter, SdmxAdapter
 from macro_data.adapters.treasury import TreasuryAdapter
 from macro_data.archive import ArchiveError, RawArchive
-from macro_data.build import build_catalog_rows
+from macro_data.build import Finding, build_catalog_rows
 from macro_data.catalog import Catalog
 from macro_data.contracts import MACRO_OBSERVATIONS, MACRO_SERIES, contracts
 from macro_data.pipeline import (
@@ -51,6 +51,9 @@ from macro_data.timing import load_rules
 
 LANDING_ENV = "MACRO_DATA_LANDING"
 REPORTS_ENV = "MACRO_DATA_REPORTS"
+# Where `publish --write` dumps the catalogue before publishing (the store's convention:
+# never publish without a dump). Unset: no dump (a laptop or a test store).
+BACKUP_ENV = "MACRO_DATA_BACKUP_DIR"
 SOURCES_WITH_ADAPTER = (
     "alfred",
     "fredmd",
@@ -373,6 +376,16 @@ def cmd_publish(args, run_id: str) -> list[StepResult]:
     if not args.write:
         res.counts = {"tables": len(tables)}
         return [res]
+    backup_dir = os.environ.get(BACKUP_ENV)
+    if backup_dir:
+        from macro_data.backup import BackupError, dump_catalog
+
+        try:
+            dump_catalog(cfg.catalog, Path(backup_dir))
+        except BackupError as exc:  # the store convention: never publish without a dump
+            res.findings.append(Finding("backup_failed", "pg_dump", str(exc)))
+            res.worsen("error")
+            return [res]
     rep = publish_pending(cfg, run_id=run_id, tables=tables)
     res.counts = {"exit_code": rep.exit_code}
     if rep.exit_code == 3:
@@ -429,6 +442,90 @@ def cmd_surprises(args, run_id: str) -> list[StepResult]:
     return [res, pub]
 
 
+def cmd_daily(args, run_id: str) -> list[StepResult]:
+    """The daily job: every enabled source, publish, surprises, verdict, report, ntfy."""
+    from argparse import Namespace
+
+    from open_data_store.config import StoreConfig
+    from open_data_store.reader import Store
+
+    from macro_data import read as rd
+    from macro_data.daily import DAILY_SOURCES, NTFY_ENV, run_daily
+
+    if args.check:
+        return [_daily_check()]
+    enabled = allowed_adapters() or list(DAILY_SOURCES)
+    sources = [s for s in DAILY_SOURCES if s in enabled]
+
+    def run_step(source: str) -> list[StepResult]:
+        a = Namespace(source=source, write=args.write, keys=None, series_file=None, kind=None)
+        steps = cmd_fetch(a, run_id)
+        return steps + cmd_build(a, run_id)
+
+    def publish_store() -> StepResult:
+        return cmd_publish(Namespace(write=args.write), run_id)[0]
+
+    def surprises(since) -> list[StepResult]:
+        return cmd_surprises(Namespace(since=since.isoformat(), write=args.write), run_id)
+
+    try:
+        cfg = StoreConfig.from_env()
+    except RuntimeError as exc:
+        raise UsageError(str(exc)) from exc
+
+    def releases() -> list[dict]:
+        with Store.open(cfg) as store:
+            if not store.is_published("macro_releases_v1"):
+                return []
+            return store.read_asof("macro_releases_v1").to_pylist()
+
+    def first_print_days(series_id: str) -> set:
+        with Store.open(cfg) as store:
+            try:
+                rows = rd.first_release(store, series_id).to_pylist()
+            except KeyError:
+                return set()
+        return {r["known_at"].date() for r in rows}
+
+    report = run_daily(
+        datetime.now(UTC),
+        run_step=run_step,
+        publish_store=publish_store,
+        surprises=surprises,
+        releases=releases,
+        first_print_days=first_print_days,
+        sources=sources,
+        reports_dir=os.environ.get(REPORTS_ENV),
+        ntfy_url=os.environ.get(NTFY_ENV),
+    )
+    summary = StepResult("daily", report.status)
+    summary.counts = {
+        "expected_releases": len(report.expected_releases),
+        "missing_releases": len(report.missing_releases),
+    }
+    summary.findings = [
+        Finding("missing_release", r["release_id"], r["at"]) for r in report.missing_releases
+    ]
+    return [*report.steps, summary]
+
+
+def _daily_check() -> StepResult:
+    """Configuration check without network: archive, landing, store, keys, ntfy."""
+    from macro_data.adapters.calendars import CONTACT_ENV
+    from macro_data.adapters.fred import KEY_ENV
+
+    res = StepResult("daily --check")
+    notes = []
+    for name in (KEY_ENV, CONTACT_ENV, "NTFY_URL", REPORTS_ENV):
+        if not os.environ.get(name):
+            notes.append(f"{name} not set")
+    _archive()
+    _landing()
+    res.findings = [Finding("check", n, "") for n in notes]
+    res.counts = {"unset": len(notes)}
+    return res
+
+
 def cmd_report(args, run_id: str) -> list[StepResult]:
     return [_build(args)]
 
@@ -460,6 +557,11 @@ def parser() -> argparse.ArgumentParser:
         if name == "fetch":
             sp.add_argument("--kind", choices=("observations", "meta", "release_dates"))
         sp.set_defaults(func=func, name=name)
+
+    dly = sub.add_parser("daily", help="the daily job (fetch, build, publish, surprises)")
+    dly.add_argument("--write", action="store_true")
+    dly.add_argument("--check", action="store_true", help="check the configuration only")
+    dly.set_defaults(func=cmd_daily, name="daily")
 
     sur = sub.add_parser("surprises", help="compute macro surprises from the store")
     sur.add_argument("--since", help="only releases on or after this date (YYYY-MM-DD)")
