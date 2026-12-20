@@ -53,3 +53,7 @@ line-length = 100
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "BLE"]
+
+# Producer-owned contracts and source declarations, read by open-data-store.
+[project.entry-points."open_data_store.contracts"]
+macro_data = "macro_data.contracts:contracts"
