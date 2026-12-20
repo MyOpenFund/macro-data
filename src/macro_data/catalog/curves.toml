@@ -1,1 +1,513 @@
-# Official rate curves: entries added in plan Task 14.
+# Official rate curves (spec §6.1, §7, §17 B1; plan Task 14): one series per tenor, with curve_id
+# and tenor_months. Treasury curves are tier B from our first capture (its backfill is tier C,
+# low revision risk); H.15 constant maturities come through ALFRED (tier A, St. Louis vintages).
+
+[[series]]
+series_id = "us_ust_par_1m"
+title = "US Treasury par yield curve rate, 1m"
+area = "us"
+concept = "yield"
+unit = "percent"
+frequency = "D"
+pit_tier = "B"
+release_id = "treasury.yield_curve"
+headline_transform = "level"
+curve_id = "us_ust_par"
+tenor_months = 1.0
+revision_risk = "low"
+[[series.segment]]
+source_code = "treasury"
+provider_key = "par:1m"
+
+[[series]]
+series_id = "us_ust_par_1_5m"
+title = "US Treasury par yield curve rate, 1_5m"
+area = "us"
+concept = "yield"
+unit = "percent"
+frequency = "D"
+pit_tier = "B"
+release_id = "treasury.yield_curve"
+headline_transform = "level"
+curve_id = "us_ust_par"
+tenor_months = 1.5
+revision_risk = "low"
+[[series.segment]]
+source_code = "treasury"
+provider_key = "par:1_5m"
+
+[[series]]
+series_id = "us_ust_par_2m"
+title = "US Treasury par yield curve rate, 2m"
+area = "us"
+concept = "yield"
+unit = "percent"
+frequency = "D"
+pit_tier = "B"
+release_id = "treasury.yield_curve"
+headline_transform = "level"
+curve_id = "us_ust_par"
+tenor_months = 2.0
+revision_risk = "low"
+[[series.segment]]
+source_code = "treasury"
+provider_key = "par:2m"
+
+[[series]]
+series_id = "us_ust_par_3m"
+title = "US Treasury par yield curve rate, 3m"
+area = "us"
+concept = "yield"
+unit = "percent"
+frequency = "D"
+pit_tier = "B"
+release_id = "treasury.yield_curve"
+headline_transform = "level"
+curve_id = "us_ust_par"
+tenor_months = 3.0
+revision_risk = "low"
+[[series.segment]]
+source_code = "treasury"
+provider_key = "par:3m"
+
+[[series]]
+series_id = "us_ust_par_4m"
+title = "US Treasury par yield curve rate, 4m"
+area = "us"
+concept = "yield"
+unit = "percent"
+frequency = "D"
+pit_tier = "B"
+release_id = "treasury.yield_curve"
+headline_transform = "level"
+curve_id = "us_ust_par"
+tenor_months = 4.0
+revision_risk = "low"
+[[series.segment]]
+source_code = "treasury"
+provider_key = "par:4m"
+
+[[series]]
+series_id = "us_ust_par_6m"
+title = "US Treasury par yield curve rate, 6m"
+area = "us"
+concept = "yield"
+unit = "percent"
+frequency = "D"
+pit_tier = "B"
+release_id = "treasury.yield_curve"
+headline_transform = "level"
+curve_id = "us_ust_par"
+tenor_months = 6.0
+revision_risk = "low"
+[[series.segment]]
+source_code = "treasury"
+provider_key = "par:6m"
+
+[[series]]
+series_id = "us_ust_par_1y"
+title = "US Treasury par yield curve rate, 1y"
+area = "us"
+concept = "yield"
+unit = "percent"
+frequency = "D"
+pit_tier = "B"
+release_id = "treasury.yield_curve"
+headline_transform = "level"
+curve_id = "us_ust_par"
+tenor_months = 12.0
+revision_risk = "low"
+[[series.segment]]
+source_code = "treasury"
+provider_key = "par:1y"
+
+[[series]]
+series_id = "us_ust_par_2y"
+title = "US Treasury par yield curve rate, 2y"
+area = "us"
+concept = "yield"
+unit = "percent"
+frequency = "D"
+pit_tier = "B"
+release_id = "treasury.yield_curve"
+headline_transform = "level"
+curve_id = "us_ust_par"
+tenor_months = 24.0
+revision_risk = "low"
+[[series.segment]]
+source_code = "treasury"
+provider_key = "par:2y"
+
+[[series]]
+series_id = "us_ust_par_3y"
+title = "US Treasury par yield curve rate, 3y"
+area = "us"
+concept = "yield"
+unit = "percent"
+frequency = "D"
+pit_tier = "B"
+release_id = "treasury.yield_curve"
+headline_transform = "level"
+curve_id = "us_ust_par"
+tenor_months = 36.0
+revision_risk = "low"
+[[series.segment]]
+source_code = "treasury"
+provider_key = "par:3y"
+
+[[series]]
+series_id = "us_ust_par_5y"
+title = "US Treasury par yield curve rate, 5y"
+area = "us"
+concept = "yield"
+unit = "percent"
+frequency = "D"
+pit_tier = "B"
+release_id = "treasury.yield_curve"
+headline_transform = "level"
+curve_id = "us_ust_par"
+tenor_months = 60.0
+revision_risk = "low"
+[[series.segment]]
+source_code = "treasury"
+provider_key = "par:5y"
+
+[[series]]
+series_id = "us_ust_par_7y"
+title = "US Treasury par yield curve rate, 7y"
+area = "us"
+concept = "yield"
+unit = "percent"
+frequency = "D"
+pit_tier = "B"
+release_id = "treasury.yield_curve"
+headline_transform = "level"
+curve_id = "us_ust_par"
+tenor_months = 84.0
+revision_risk = "low"
+[[series.segment]]
+source_code = "treasury"
+provider_key = "par:7y"
+
+[[series]]
+series_id = "us_ust_par_10y"
+title = "US Treasury par yield curve rate, 10y"
+area = "us"
+concept = "yield"
+unit = "percent"
+frequency = "D"
+pit_tier = "B"
+release_id = "treasury.yield_curve"
+headline_transform = "level"
+curve_id = "us_ust_par"
+tenor_months = 120.0
+revision_risk = "low"
+[[series.segment]]
+source_code = "treasury"
+provider_key = "par:10y"
+
+[[series]]
+series_id = "us_ust_par_20y"
+title = "US Treasury par yield curve rate, 20y"
+area = "us"
+concept = "yield"
+unit = "percent"
+frequency = "D"
+pit_tier = "B"
+release_id = "treasury.yield_curve"
+headline_transform = "level"
+curve_id = "us_ust_par"
+tenor_months = 240.0
+revision_risk = "low"
+[[series.segment]]
+source_code = "treasury"
+provider_key = "par:20y"
+
+[[series]]
+series_id = "us_ust_par_30y"
+title = "US Treasury par yield curve rate, 30y"
+area = "us"
+concept = "yield"
+unit = "percent"
+frequency = "D"
+pit_tier = "B"
+release_id = "treasury.yield_curve"
+headline_transform = "level"
+curve_id = "us_ust_par"
+tenor_months = 360.0
+revision_risk = "low"
+[[series.segment]]
+source_code = "treasury"
+provider_key = "par:30y"
+
+[[series]]
+series_id = "us_ust_real_5y"
+title = "US Treasury real yield curve rate, 5y"
+area = "us"
+concept = "yield"
+unit = "percent"
+frequency = "D"
+pit_tier = "B"
+release_id = "treasury.yield_curve"
+headline_transform = "level"
+curve_id = "us_ust_real"
+tenor_months = 60.0
+revision_risk = "low"
+[[series.segment]]
+source_code = "treasury"
+provider_key = "real:5y"
+
+[[series]]
+series_id = "us_ust_real_7y"
+title = "US Treasury real yield curve rate, 7y"
+area = "us"
+concept = "yield"
+unit = "percent"
+frequency = "D"
+pit_tier = "B"
+release_id = "treasury.yield_curve"
+headline_transform = "level"
+curve_id = "us_ust_real"
+tenor_months = 84.0
+revision_risk = "low"
+[[series.segment]]
+source_code = "treasury"
+provider_key = "real:7y"
+
+[[series]]
+series_id = "us_ust_real_10y"
+title = "US Treasury real yield curve rate, 10y"
+area = "us"
+concept = "yield"
+unit = "percent"
+frequency = "D"
+pit_tier = "B"
+release_id = "treasury.yield_curve"
+headline_transform = "level"
+curve_id = "us_ust_real"
+tenor_months = 120.0
+revision_risk = "low"
+[[series.segment]]
+source_code = "treasury"
+provider_key = "real:10y"
+
+[[series]]
+series_id = "us_ust_real_20y"
+title = "US Treasury real yield curve rate, 20y"
+area = "us"
+concept = "yield"
+unit = "percent"
+frequency = "D"
+pit_tier = "B"
+release_id = "treasury.yield_curve"
+headline_transform = "level"
+curve_id = "us_ust_real"
+tenor_months = 240.0
+revision_risk = "low"
+[[series.segment]]
+source_code = "treasury"
+provider_key = "real:20y"
+
+[[series]]
+series_id = "us_ust_real_30y"
+title = "US Treasury real yield curve rate, 30y"
+area = "us"
+concept = "yield"
+unit = "percent"
+frequency = "D"
+pit_tier = "B"
+release_id = "treasury.yield_curve"
+headline_transform = "level"
+curve_id = "us_ust_real"
+tenor_months = 360.0
+revision_risk = "low"
+[[series.segment]]
+source_code = "treasury"
+provider_key = "real:30y"
+
+[[series]]
+series_id = "us_h15_cmt_1m"
+title = "H.15 Treasury constant maturity, 1m"
+area = "us"
+concept = "yield"
+unit = "percent"
+frequency = "D"
+pit_tier = "A"
+release_id = "fed.h15_vintage"
+headline_transform = "level"
+curve_id = "us_h15"
+tenor_months = 1.0
+revision_risk = "low"
+[[series.segment]]
+source_code = "alfred"
+provider_key = "DGS1MO"
+
+[[series]]
+series_id = "us_h15_cmt_3m"
+title = "H.15 Treasury constant maturity, 3m"
+area = "us"
+concept = "yield"
+unit = "percent"
+frequency = "D"
+pit_tier = "A"
+release_id = "fed.h15_vintage"
+headline_transform = "level"
+curve_id = "us_h15"
+tenor_months = 3.0
+revision_risk = "low"
+[[series.segment]]
+source_code = "alfred"
+provider_key = "DGS3MO"
+
+[[series]]
+series_id = "us_h15_cmt_6m"
+title = "H.15 Treasury constant maturity, 6m"
+area = "us"
+concept = "yield"
+unit = "percent"
+frequency = "D"
+pit_tier = "A"
+release_id = "fed.h15_vintage"
+headline_transform = "level"
+curve_id = "us_h15"
+tenor_months = 6.0
+revision_risk = "low"
+[[series.segment]]
+source_code = "alfred"
+provider_key = "DGS6MO"
+
+[[series]]
+series_id = "us_h15_cmt_1y"
+title = "H.15 Treasury constant maturity, 1y"
+area = "us"
+concept = "yield"
+unit = "percent"
+frequency = "D"
+pit_tier = "A"
+release_id = "fed.h15_vintage"
+headline_transform = "level"
+curve_id = "us_h15"
+tenor_months = 12.0
+revision_risk = "low"
+[[series.segment]]
+source_code = "alfred"
+provider_key = "DGS1"
+
+[[series]]
+series_id = "us_h15_cmt_2y"
+title = "H.15 Treasury constant maturity, 2y"
+area = "us"
+concept = "yield"
+unit = "percent"
+frequency = "D"
+pit_tier = "A"
+release_id = "fed.h15_vintage"
+headline_transform = "level"
+curve_id = "us_h15"
+tenor_months = 24.0
+revision_risk = "low"
+[[series.segment]]
+source_code = "alfred"
+provider_key = "DGS2"
+
+[[series]]
+series_id = "us_h15_cmt_3y"
+title = "H.15 Treasury constant maturity, 3y"
+area = "us"
+concept = "yield"
+unit = "percent"
+frequency = "D"
+pit_tier = "A"
+release_id = "fed.h15_vintage"
+headline_transform = "level"
+curve_id = "us_h15"
+tenor_months = 36.0
+revision_risk = "low"
+[[series.segment]]
+source_code = "alfred"
+provider_key = "DGS3"
+
+[[series]]
+series_id = "us_h15_cmt_5y"
+title = "H.15 Treasury constant maturity, 5y"
+area = "us"
+concept = "yield"
+unit = "percent"
+frequency = "D"
+pit_tier = "A"
+release_id = "fed.h15_vintage"
+headline_transform = "level"
+curve_id = "us_h15"
+tenor_months = 60.0
+revision_risk = "low"
+[[series.segment]]
+source_code = "alfred"
+provider_key = "DGS5"
+
+[[series]]
+series_id = "us_h15_cmt_7y"
+title = "H.15 Treasury constant maturity, 7y"
+area = "us"
+concept = "yield"
+unit = "percent"
+frequency = "D"
+pit_tier = "A"
+release_id = "fed.h15_vintage"
+headline_transform = "level"
+curve_id = "us_h15"
+tenor_months = 84.0
+revision_risk = "low"
+[[series.segment]]
+source_code = "alfred"
+provider_key = "DGS7"
+
+[[series]]
+series_id = "us_h15_cmt_10y"
+title = "H.15 Treasury constant maturity, 10y"
+area = "us"
+concept = "yield"
+unit = "percent"
+frequency = "D"
+pit_tier = "A"
+release_id = "fed.h15_vintage"
+headline_transform = "level"
+curve_id = "us_h15"
+tenor_months = 120.0
+revision_risk = "low"
+[[series.segment]]
+source_code = "alfred"
+provider_key = "DGS10"
+
+[[series]]
+series_id = "us_h15_cmt_20y"
+title = "H.15 Treasury constant maturity, 20y"
+area = "us"
+concept = "yield"
+unit = "percent"
+frequency = "D"
+pit_tier = "A"
+release_id = "fed.h15_vintage"
+headline_transform = "level"
+curve_id = "us_h15"
+tenor_months = 240.0
+revision_risk = "low"
+[[series.segment]]
+source_code = "alfred"
+provider_key = "DGS20"
+
+[[series]]
+series_id = "us_h15_cmt_30y"
+title = "H.15 Treasury constant maturity, 30y"
+area = "us"
+concept = "yield"
+unit = "percent"
+frequency = "D"
+pit_tier = "A"
+release_id = "fed.h15_vintage"
+headline_transform = "level"
+curve_id = "us_h15"
+tenor_months = 360.0
+revision_risk = "low"
+[[series.segment]]
+source_code = "alfred"
+provider_key = "DGS30"

@@ -1,0 +1,263 @@
+# Survey of Professional Forecasters (plan Task 15): median forecasts per variable and horizon
+# (h = 2 is the survey quarter, 3..6 the next quarters). Known at the official News Release
+# Date (spec §17 B2); rounds before 1990 Q2 have no stated date and are left out.
+
+[[series]]
+series_id = "us_spf_rgdp_h2"
+title = "SPF median real GDP level, horizon 2"
+area = "us"
+concept = "survey_forecast"
+unit = "billions of chained dollars, SAAR"
+frequency = "Q"
+pit_tier = "A"
+release_id = "philly.spf"
+[[series.segment]]
+source_code = "philly_spf"
+provider_key = "spf:RGDP:2"
+
+[[series]]
+series_id = "us_spf_rgdp_h3"
+title = "SPF median real GDP level, horizon 3"
+area = "us"
+concept = "survey_forecast"
+unit = "billions of chained dollars, SAAR"
+frequency = "Q"
+pit_tier = "A"
+release_id = "philly.spf"
+[[series.segment]]
+source_code = "philly_spf"
+provider_key = "spf:RGDP:3"
+
+[[series]]
+series_id = "us_spf_rgdp_h4"
+title = "SPF median real GDP level, horizon 4"
+area = "us"
+concept = "survey_forecast"
+unit = "billions of chained dollars, SAAR"
+frequency = "Q"
+pit_tier = "A"
+release_id = "philly.spf"
+[[series.segment]]
+source_code = "philly_spf"
+provider_key = "spf:RGDP:4"
+
+[[series]]
+series_id = "us_spf_rgdp_h5"
+title = "SPF median real GDP level, horizon 5"
+area = "us"
+concept = "survey_forecast"
+unit = "billions of chained dollars, SAAR"
+frequency = "Q"
+pit_tier = "A"
+release_id = "philly.spf"
+[[series.segment]]
+source_code = "philly_spf"
+provider_key = "spf:RGDP:5"
+
+[[series]]
+series_id = "us_spf_rgdp_h6"
+title = "SPF median real GDP level, horizon 6"
+area = "us"
+concept = "survey_forecast"
+unit = "billions of chained dollars, SAAR"
+frequency = "Q"
+pit_tier = "A"
+release_id = "philly.spf"
+[[series.segment]]
+source_code = "philly_spf"
+provider_key = "spf:RGDP:6"
+
+[[series]]
+series_id = "us_spf_cpi_h2"
+title = "SPF median CPI inflation rate, horizon 2"
+area = "us"
+concept = "survey_forecast"
+unit = "percent, annualised q/q"
+frequency = "Q"
+pit_tier = "A"
+release_id = "philly.spf"
+[[series.segment]]
+source_code = "philly_spf"
+provider_key = "spf:CPI:2"
+
+[[series]]
+series_id = "us_spf_cpi_h3"
+title = "SPF median CPI inflation rate, horizon 3"
+area = "us"
+concept = "survey_forecast"
+unit = "percent, annualised q/q"
+frequency = "Q"
+pit_tier = "A"
+release_id = "philly.spf"
+[[series.segment]]
+source_code = "philly_spf"
+provider_key = "spf:CPI:3"
+
+[[series]]
+series_id = "us_spf_cpi_h4"
+title = "SPF median CPI inflation rate, horizon 4"
+area = "us"
+concept = "survey_forecast"
+unit = "percent, annualised q/q"
+frequency = "Q"
+pit_tier = "A"
+release_id = "philly.spf"
+[[series.segment]]
+source_code = "philly_spf"
+provider_key = "spf:CPI:4"
+
+[[series]]
+series_id = "us_spf_cpi_h5"
+title = "SPF median CPI inflation rate, horizon 5"
+area = "us"
+concept = "survey_forecast"
+unit = "percent, annualised q/q"
+frequency = "Q"
+pit_tier = "A"
+release_id = "philly.spf"
+[[series.segment]]
+source_code = "philly_spf"
+provider_key = "spf:CPI:5"
+
+[[series]]
+series_id = "us_spf_cpi_h6"
+title = "SPF median CPI inflation rate, horizon 6"
+area = "us"
+concept = "survey_forecast"
+unit = "percent, annualised q/q"
+frequency = "Q"
+pit_tier = "A"
+release_id = "philly.spf"
+[[series.segment]]
+source_code = "philly_spf"
+provider_key = "spf:CPI:6"
+
+[[series]]
+series_id = "us_spf_unemp_h2"
+title = "SPF median unemployment rate, horizon 2"
+area = "us"
+concept = "survey_forecast"
+unit = "percent"
+frequency = "Q"
+pit_tier = "A"
+release_id = "philly.spf"
+[[series.segment]]
+source_code = "philly_spf"
+provider_key = "spf:UNEMP:2"
+
+[[series]]
+series_id = "us_spf_unemp_h3"
+title = "SPF median unemployment rate, horizon 3"
+area = "us"
+concept = "survey_forecast"
+unit = "percent"
+frequency = "Q"
+pit_tier = "A"
+release_id = "philly.spf"
+[[series.segment]]
+source_code = "philly_spf"
+provider_key = "spf:UNEMP:3"
+
+[[series]]
+series_id = "us_spf_unemp_h4"
+title = "SPF median unemployment rate, horizon 4"
+area = "us"
+concept = "survey_forecast"
+unit = "percent"
+frequency = "Q"
+pit_tier = "A"
+release_id = "philly.spf"
+[[series.segment]]
+source_code = "philly_spf"
+provider_key = "spf:UNEMP:4"
+
+[[series]]
+series_id = "us_spf_unemp_h5"
+title = "SPF median unemployment rate, horizon 5"
+area = "us"
+concept = "survey_forecast"
+unit = "percent"
+frequency = "Q"
+pit_tier = "A"
+release_id = "philly.spf"
+[[series.segment]]
+source_code = "philly_spf"
+provider_key = "spf:UNEMP:5"
+
+[[series]]
+series_id = "us_spf_unemp_h6"
+title = "SPF median unemployment rate, horizon 6"
+area = "us"
+concept = "survey_forecast"
+unit = "percent"
+frequency = "Q"
+pit_tier = "A"
+release_id = "philly.spf"
+[[series.segment]]
+source_code = "philly_spf"
+provider_key = "spf:UNEMP:6"
+
+[[series]]
+series_id = "us_spf_corecpi_h2"
+title = "SPF median core CPI inflation rate, horizon 2"
+area = "us"
+concept = "survey_forecast"
+unit = "percent, annualised q/q"
+frequency = "Q"
+pit_tier = "A"
+release_id = "philly.spf"
+[[series.segment]]
+source_code = "philly_spf"
+provider_key = "spf:CORECPI:2"
+
+[[series]]
+series_id = "us_spf_corecpi_h3"
+title = "SPF median core CPI inflation rate, horizon 3"
+area = "us"
+concept = "survey_forecast"
+unit = "percent, annualised q/q"
+frequency = "Q"
+pit_tier = "A"
+release_id = "philly.spf"
+[[series.segment]]
+source_code = "philly_spf"
+provider_key = "spf:CORECPI:3"
+
+[[series]]
+series_id = "us_spf_corecpi_h4"
+title = "SPF median core CPI inflation rate, horizon 4"
+area = "us"
+concept = "survey_forecast"
+unit = "percent, annualised q/q"
+frequency = "Q"
+pit_tier = "A"
+release_id = "philly.spf"
+[[series.segment]]
+source_code = "philly_spf"
+provider_key = "spf:CORECPI:4"
+
+[[series]]
+series_id = "us_spf_corecpi_h5"
+title = "SPF median core CPI inflation rate, horizon 5"
+area = "us"
+concept = "survey_forecast"
+unit = "percent, annualised q/q"
+frequency = "Q"
+pit_tier = "A"
+release_id = "philly.spf"
+[[series.segment]]
+source_code = "philly_spf"
+provider_key = "spf:CORECPI:5"
+
+[[series]]
+series_id = "us_spf_corecpi_h6"
+title = "SPF median core CPI inflation rate, horizon 6"
+area = "us"
+concept = "survey_forecast"
+unit = "percent, annualised q/q"
+frequency = "Q"
+pit_tier = "A"
+release_id = "philly.spf"
+[[series.segment]]
+source_code = "philly_spf"
+provider_key = "spf:CORECPI:6"

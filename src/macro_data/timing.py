@@ -52,6 +52,7 @@ PROVIDER_TZ = {
     "philly_spf": "America/New_York",
     "eurostat": "Europe/Luxembourg",
     "ecb": "Europe/Berlin",
+    "ecb_rtd": "Europe/Berlin",
     "bundesbank": "Europe/Berlin",
 }
 
@@ -183,10 +184,10 @@ def release_known_at(
     in_force = [
         r
         for r in rules
-        if r.provider == provider and r.release == release and r.effective_from <= day
+        if r.provider == provider and r.release in (release, "*") and r.effective_from <= day
     ]
     if in_force:
-        rule = max(in_force, key=lambda r: r.effective_from)
+        rule = max(in_force, key=lambda r: (r.release != "*", r.effective_from))
         pub = add_business_days(day, rule.offset_bdays, rule.business_calendar)
         return KnownAt(_local(pub, rule.local_time, rule.tz), "published", "release_rule")
     return KnownAt(end_of_day(day, zone), "published", "date_end_of_day")

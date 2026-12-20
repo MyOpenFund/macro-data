@@ -142,9 +142,16 @@ pit_tier = "A"
 release_id = "bea.gdp"
 headline_transform = "qoq_saar"
 surprise_methods = ["nowcast", "survey", "naive"]
+# Vintages before ALFRED's first GDPC1 vintage (December 1991) come from the Philadelphia Fed
+# Real-Time Data Set (real GNP before 1992 there, as published at the time).
+[[series.segment]]
+source_code = "philly_rtdsm"
+provider_key = "ROUTPUT"
+vintage_to = 1991-11-30
 [[series.segment]]
 source_code = "alfred"
 provider_key = "GDPC1"
+vintage_from = 1991-12-01
 
 [[series]]
 series_id = "us_ip_index"

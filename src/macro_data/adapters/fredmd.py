@@ -256,6 +256,10 @@ class FredMdAdapter:
         else:
             raise ValueError(f"unknown FRED-MD kind {request.kind!r}")
 
+    def snapshot_scope(self, result: FetchResult) -> str:
+        """Every vintage file is a full vintage of the whole panel: one scope for all files."""
+        return "panels"
+
     def list_files(self, result: FetchResult) -> list[str]:
         """Absolute URLs of the labelled md/qd CSV and zip files linked from the index page."""
         p = _Links()

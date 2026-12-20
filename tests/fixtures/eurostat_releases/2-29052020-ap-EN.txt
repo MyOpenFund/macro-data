@@ -1,0 +1,44 @@
+ 
+ 
+ 
+86/2020  -  29 May 2020 
+ 
+ 
+Flash estimate - May 2020 
+Euro area annual inflation down to 0.1% 
+ 
+ 
+In May 2020, a month still marked with COVID-19 containment measures, euro area annual inflation is expected to 
+be 0.1%, down from 0.3% in April according to a flash estimate from Eurostat, the statistical office of the 
+European Union. 
+Looking at the main components of euro area inflation, food, alcohol & tobacco is expected to have the highest 
+annual rate in May (3.3%, compared with 3.6% in April), followed by services (1.3%, compared with 1.2% in April), 
+non-energy industrial goods (0.2%, compared with 0.3% in April) and energy (-12.0%, compared with -9.7% in 
+April). 
+All-items HICP
+Food, alcohol & 
+tobacco
+Energy
+Non-energy industrial 
+goods
+Services
+-13 -12 -11 -10 -9 -8 -7 -6 -5 -4 -3 -2 -1 0 1 2 3 4 5
+Euro area annual inflation, May 2020, %
+ 
+Euro area annual inflation and its components, % 
+Weights
+(‰)
+Monthly 
+rate
+2020 May 19 Dec 19 Jan 20 Feb 20 Mar 20 Apr 20 May 20 May 20
+All-items HICP 1000.0   1.2   1.3   1.4   1.2   0.7   0.3   0.1e  -0.1e
+All-items excluding:
+> energy  901.5   0.9   1.4   1.3   1.4   1.3   1.4   1.4e   0.0e
+> energy, unprocessed food  857.1   1.0   1.4   1.3   1.3   1.2   1.1   1.1e   0.0e
+> energy, food, alcohol & tobacco  710.8   0.8   1.3   1.1   1.2   1.0   0.9   0.9e   0.0e
+Food, alcohol & tobacco  190.7   1.5   2.0   2.1   2.1   2.4   3.6   3.3e   0.2e
+> processed food, alcohol & tobacco  146.3   1.9   2.0   2.0   2.0   2.1   2.3   2.4e   0.3e
+> unprocessed food   44.5   0.4   2.1   2.3   2.6   3.6   7.6   6.5e   0.1e
+Energy   98.5   3.8   0.2   1.9  -0.3  -4.5  -9.7  -12.0e   -1.7e
+Non-energy industrial goods  262.1   0.3   0.5   0.3   0.5   0.5   0.3   0.2e   0.0e
+Services  448.7   1.0   1.8   1.5   1.6   1.3   1.2   1.3e   0.0e

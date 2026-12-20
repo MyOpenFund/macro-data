@@ -20,21 +20,28 @@ from pathlib import Path
 
 from macro_data import RULE_VERSION, __version__
 from macro_data.adapters.base import Adapter, FetchRequest, ParseError, allowed_adapters
+from macro_data.adapters.calendars import CalendarAdapter
+from macro_data.adapters.eurostat_releases import EurostatReleasesAdapter
 from macro_data.adapters.fred import FredAdapter
 from macro_data.adapters.fredmd import FredMdAdapter
+from macro_data.adapters.philly import PhillyAdapter
+from macro_data.adapters.sdmx import EcbRtdAdapter, SdmxAdapter
+from macro_data.adapters.treasury import TreasuryAdapter
 from macro_data.archive import ArchiveError, RawArchive
 from macro_data.build import build_catalog_rows
 from macro_data.catalog import Catalog
-from macro_data.contracts import MACRO_FETCH_LOG, MACRO_OBSERVATIONS, MACRO_SERIES, contracts
+from macro_data.contracts import MACRO_OBSERVATIONS, MACRO_SERIES, contracts
 from macro_data.pipeline import (
     StepResult,
     backfill,
     build,
+    calendar_from_archive,
     exit_code,
     fetch,
     full_catalog,
     new_run_id,
     publish,
+    spf_release_dates,
     verify,
     worst,
 )
@@ -42,14 +49,44 @@ from macro_data.timing import load_rules
 
 LANDING_ENV = "MACRO_DATA_LANDING"
 REPORTS_ENV = "MACRO_DATA_REPORTS"
-SOURCES_WITH_ADAPTER = ("alfred", "fredmd")
+SOURCES_WITH_ADAPTER = (
+    "alfred",
+    "fredmd",
+    "treasury",
+    "ecb",
+    "eurostat",
+    "bundesbank",
+    "ecb_rtd",
+    "philly_rtdsm",
+    "philly_spf",
+    "bls_calendar",
+    "bea_calendar",
+    "eurostat_calendar",
+    "eurostat_releases",
+)
+CALENDARS = {"bls_calendar": "bls", "bea_calendar": "bea", "eurostat_calendar": "eurostat"}
 
 
 class UsageError(Exception):
     pass
 
 
-def make_adapter(source_code: str, catalog: Catalog) -> Adapter:
+def make_adapter(source_code: str, catalog: Catalog, archive: RawArchive | None = None) -> Adapter:
+    if source_code == "treasury":
+        return TreasuryAdapter()
+    if source_code in ("ecb", "eurostat", "bundesbank"):
+        return SdmxAdapter(source_code)
+    if source_code == "ecb_rtd":
+        return EcbRtdAdapter()
+    if source_code == "philly_rtdsm":
+        return PhillyAdapter()
+    if source_code == "philly_spf":
+        dates = spf_release_dates(archive) if archive is not None else {}
+        return PhillyAdapter("philly_spf", release_dates=dates)
+    if source_code in CALENDARS:
+        return CalendarAdapter(CALENDARS[source_code])
+    if source_code == "eurostat_releases":
+        return EurostatReleasesAdapter()
     if source_code == "alfred":
         freq = {
             k: catalog.provider_series("alfred", k).frequency for k in catalog.keys_for("alfred")
@@ -162,7 +199,7 @@ def cmd_fetch(args, run_id: str) -> list[StepResult]:
     _check_source(args.source)
     archive = _archive()
     catalog = full_catalog(archive)
-    adapter = make_adapter(args.source, catalog)
+    adapter = make_adapter(args.source, catalog, archive)
     if args.source == "fredmd":
         index = fetch(adapter, [FetchRequest("index", ("index",))], archive, write=args.write)
         if index.status == "error" or not args.write:
@@ -170,6 +207,14 @@ def cmd_fetch(args, run_id: str) -> list[StepResult]:
         _ref, latest = list(archive.history("fredmd", "index", "index"))[-1]
         urls = [u for u in adapter.list_files(latest) if _needs_fetch(archive, adapter, u)]
         return [index, fetch(adapter, [FetchRequest("vintage", tuple(urls))], archive)]
+    if args.source == "eurostat_releases":
+        return _fetch_releases(args, archive, adapter)
+    if args.source in DEFAULT_FETCH:
+        requests = DEFAULT_FETCH[args.source](args, catalog)
+        if not args.write:
+            n = sum(len(r.keys) or 1 for r in requests)
+            return [StepResult("fetch", counts={"would_fetch": n})]
+        return [fetch(adapter, requests, archive, write=True)]
     kind = args.kind or "observations"
     if kind == "release_dates" and not args.keys:
         raise UsageError("--kind release_dates needs --keys <FRED release ids>")
@@ -178,6 +223,72 @@ def cmd_fetch(args, run_id: str) -> list[StepResult]:
         res = StepResult("fetch", counts={"would_fetch": len(req.keys)})
         return [res]
     return [fetch(adapter, [req], archive, write=True)]
+
+
+RELEASES_FROM = "2015-01-01"
+
+
+def _fetch_releases(args, archive: RawArchive, adapter) -> list[StepResult]:
+    """Feed pages (``--keys`` page numbers, default the newest page), then every listed release
+    of a read type since 2015 not yet archived, oldest first: each release is a new vintage of
+    its period, and the build keeps history append-only in fetch order."""
+    pages = tuple(args.keys or ("1",))
+    if not args.write:
+        return [StepResult("fetch", counts={"would_fetch_pages": len(pages)})]
+    index = fetch(adapter, [FetchRequest("index", pages)], archive, write=True)
+    if index.status == "error":
+        return [index]
+    listed: dict[str, datetime] = {}
+    for _ref, r in archive.iter("eurostat_releases", kind="index"):
+        try:
+            rows = adapter.parse(r).to_pylist()
+        except ParseError:
+            continue
+        for row in rows:
+            if row["release_type"] and row["published"].date().isoformat() >= RELEASES_FROM:
+                listed[row["release_code"]] = row["published"]
+    have = set(archive.request_keys("eurostat_releases", "release_page")) | set(
+        archive.request_keys("eurostat_releases", "release_pdf")
+    )
+    todo = tuple(c for c, _ in sorted(listed.items(), key=lambda kv: kv[1]) if c not in have)
+    return [index, fetch(adapter, [FetchRequest("release", todo)], archive)]
+
+
+def _rtdsm_files(catalog: Catalog) -> list[str]:
+    """RTDSM workbook per catalogued variable: quarterly vintages of quarterly data."""
+    return [k.lower() + "qvqd" for k in catalog.keys_for("philly_rtdsm")]
+
+
+def _years(args) -> tuple[str, ...]:
+    """``--keys`` years, else the current and the previous year: the 31 December point is
+    published after midnight UTC, and a late revision of last year is still captured."""
+    if args.keys:
+        return tuple(args.keys)
+    year = datetime.now(UTC).year
+    return (str(year - 1), str(year))
+
+
+# Default requests per source (``--keys`` narrows them where keys make sense).
+DEFAULT_FETCH = {
+    "treasury": lambda a, c: [FetchRequest("par", _years(a)), FetchRequest("real", _years(a))],
+    "ecb": lambda a, c: [FetchRequest("data", tuple(a.keys or c.keys_for("ecb")))],
+    "eurostat": lambda a, c: [FetchRequest("data", tuple(a.keys or c.keys_for("eurostat")))],
+    "bundesbank": lambda a, c: [FetchRequest("data", tuple(a.keys or c.keys_for("bundesbank")))],
+    "ecb_rtd": lambda a, c: [FetchRequest("history", tuple(a.keys or c.keys_for("ecb_rtd")))],
+    "philly_rtdsm": lambda a, c: [
+        FetchRequest(
+            "rtdsm", tuple(a.keys or (k.lower() + "qvqd" for k in c.keys_for("philly_rtdsm")))
+        )
+    ],
+    "philly_spf": lambda a, c: [
+        FetchRequest("release_dates", ("spf-release-dates",)),
+        FetchRequest("spf", tuple(a.keys or ("medianlevel",))),
+    ],
+    # one key: the adapter fetches its calendar file(s); a request without keys fetches nothing
+    "bls_calendar": lambda a, c: [FetchRequest("calendar", ("all",))],
+    "bea_calendar": lambda a, c: [FetchRequest("calendar", ("all",))],
+    "eurostat_calendar": lambda a, c: [FetchRequest("calendar", ("all",))],
+}
 
 
 def _needs_fetch(archive: RawArchive, adapter, url: str) -> bool:
@@ -213,18 +324,20 @@ def _build(args) -> StepResult:
     _check_source(args.source)
     archive = _archive()
     catalog = full_catalog(archive)
-    adapters = {args.source: make_adapter(args.source, catalog)}
-    return build(archive, catalog, load_rules(), adapters, source_code=args.source)
+    adapters = {args.source: make_adapter(args.source, catalog, archive)}
+    rules = load_rules()
+    calendar = None if args.source in CALENDARS else calendar_from_archive(archive, catalog, rules)
+    return build(
+        archive, catalog, rules, adapters, source_code=args.source, release_calendar=calendar
+    )
 
 
 def cmd_build(args, run_id: str) -> list[StepResult]:
     res = _build(args)
     if res.status == "error":
         return [res]
-    tables = {
-        MACRO_OBSERVATIONS: res.tables[MACRO_OBSERVATIONS.name],
-        MACRO_FETCH_LOG: res.tables[MACRO_FETCH_LOG.name],
-    }
+    by_name = {c.name: c for c in contracts()}
+    tables = {by_name[name]: t for name, t in res.tables.items()}
     landing = _landing()
     published = _published_sources()
     return [

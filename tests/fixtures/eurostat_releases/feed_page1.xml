@@ -1,0 +1,204 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <link href="https://ec.europa.eu/eurostat/news/euro-indicators?p_p_id=estatsearchportlet_WAR_estatsearchportlet_INSTANCE_OaTpFrwlabNK&amp;p_p_lifecycle=2&amp;p_p_state=normal&amp;p_p_mode=view&amp;p_p_resource_id=atom&amp;p_p_cacheability=cacheLevelPage&amp;_estatsearchportlet_WAR_estatsearchportlet_INSTANCE_OaTpFrwlabNK_sort=lastUpdateDate&amp;_estatsearchportlet_WAR_estatsearchportlet_INSTANCE_OaTpFrwlabNK_collection=CAT_PREREL&amp;_estatsearchportlet_WAR_estatsearchportlet_INSTANCE_OaTpFrwlabNK_pageNumber=1&amp;_estatsearchportlet_WAR_estatsearchportlet_INSTANCE_OaTpFrwlabNK_pageSize=500" rel="self" type="application/atom+xml" />
+  <title>Eurostat - Custom RSS Feed</title>
+  <link rel="alternate" href="https://ec.europa.eu/eurostat" />
+  <link rel="next" href="https://ec.europa.eu/eurostat/news/euro-indicators?p_p_id=estatsearchportlet_WAR_estatsearchportlet_INSTANCE_OaTpFrwlabNK&amp;p_p_lifecycle=2&amp;p_p_state=normal&amp;p_p_mode=view&amp;p_p_resource_id=atom&amp;p_p_cacheability=cacheLevelPage&amp;_estatsearchportlet_WAR_estatsearchportlet_INSTANCE_OaTpFrwlabNK_sort=lastUpdateDate&amp;_estatsearchportlet_WAR_estatsearchportlet_INSTANCE_OaTpFrwlabNK_collection=CAT_PREREL&amp;_estatsearchportlet_WAR_estatsearchportlet_INSTANCE_OaTpFrwlabNK_pageNumber=1&amp;_estatsearchportlet_WAR_estatsearchportlet_INSTANCE_OaTpFrwlabNK_pageSize=500&amp;pageNumber=2" />
+  <link rel="last" href="https://ec.europa.eu/eurostat/news/euro-indicators?p_p_id=estatsearchportlet_WAR_estatsearchportlet_INSTANCE_OaTpFrwlabNK&amp;p_p_lifecycle=2&amp;p_p_state=normal&amp;p_p_mode=view&amp;p_p_resource_id=atom&amp;p_p_cacheability=cacheLevelPage&amp;_estatsearchportlet_WAR_estatsearchportlet_INSTANCE_OaTpFrwlabNK_sort=lastUpdateDate&amp;_estatsearchportlet_WAR_estatsearchportlet_INSTANCE_OaTpFrwlabNK_collection=CAT_PREREL&amp;_estatsearchportlet_WAR_estatsearchportlet_INSTANCE_OaTpFrwlabNK_pageNumber=1&amp;_estatsearchportlet_WAR_estatsearchportlet_INSTANCE_OaTpFrwlabNK_pageSize=500&amp;pageNumber=9" />
+  <link rel="related" href="https://ec.europa.eu/eurostat/web/rss/about-rss" />
+  <subtitle>This feed has been created based on your search query. For more information, please consult the related help page.</subtitle>
+  <id>https://ec.europa.eu/eurostat/news/euro-indicators?p_p_id=estatsearchportlet_WAR_estatsearchportlet_INSTANCE_OaTpFrwlabNK&amp;p_p_lifecycle=2&amp;p_p_state=normal&amp;p_p_mode=view&amp;p_p_resource_id=atom&amp;p_p_cacheability=cacheLevelPage&amp;_estatsearchportlet_WAR_estatsearchportlet_INSTANCE_OaTpFrwlabNK_sort=lastUpdateDate&amp;_estatsearchportlet_WAR_estatsearchportlet_INSTANCE_OaTpFrwlabNK_collection=CAT_PREREL&amp;_estatsearchportlet_WAR_estatsearchportlet_INSTANCE_OaTpFrwlabNK_pageNumber=1&amp;_estatsearchportlet_WAR_estatsearchportlet_INSTANCE_OaTpFrwlabNK_pageSize=500</id>
+  <updated>2026-12-18T10:00:00Z</updated>
+    <entry>
+    <title>Production in construction down by 0.4% in both the euro area and the EU</title>
+    <link rel="alternate" href="https://ec.europa.eu/eurostat/product?code=4-18122026-ap" />
+    <author>
+      <name>Eurostat</name>
+      <uri>http://ec.europa.eu/eurostat</uri>
+    </author>
+    <id>https://ec.europa.eu/eurostat/product?code=4-18122026-ap</id>
+    <updated>2026-12-18T10:00:00Z</updated>
+    <published>2026-12-18T10:00:00Z</published>
+    <summary type="html">In October 2026, compared with September 2026, seasonally adjusted production in construction decreased by 0.4% in both the euro area and the EU, according to first estimates from Eurostat, the statistical office of the European Union. In September 2026, production in construction grew by 0.6% in...</summary>
+  </entry>
+  <entry>
+    <title>Industrial producer prices down by 0.8% in euro area</title>
+    <link rel="alternate" href="https://ec.europa.eu/eurostat/product?code=4-020102015-ap" />
+    <author>
+      <name>Eurostat</name>
+      <uri>http://ec.europa.eu/eurostat</uri>
+    </author>
+    <id>https://ec.europa.eu/eurostat/product?code=4-020102015-ap</id>
+    <updated>2015-10-02T09:00:00Z</updated>
+    <published>2015-10-02T09:00:00Z</published>
+    <summary type="html">In August 2015, compared with July 2015, industrial producer prices fell by 0.8% in the euro area (EA19) and by 0.9% in the EU28, according to estimates from Eurostat, the statistical office of the European Union. In July 2015 prices decreased by 0.2% in the euro area and by 0.3% in the EU28.</summary>
+  </entry>
+  <entry>
+    <title>Euro area annual inflation down to 3.7%</title>
+    <link rel="alternate" href="https://ec.europa.eu/eurostat/product?code=2-01122026-ap" />
+    <author>
+      <name>Eurostat</name>
+      <uri>http://ec.europa.eu/eurostat</uri>
+    </author>
+    <id>https://ec.europa.eu/eurostat/product?code=2-01122026-ap</id>
+    <updated>2026-12-01T10:00:00Z</updated>
+    <published>2026-12-01T10:00:00Z</published>
+    <summary type="html">Euro area annual inflation is expected to be 3.7% in November 2026, down from 4.0% in October according to a flash estimate from Eurostat, the statistical office of the European Union.</summary>
+  </entry>
+  <entry>
+    <title>GDP up by 0.4% in the euro area and by 0.5% in the EU</title>
+    <link rel="alternate" href="https://ec.europa.eu/eurostat/product?code=2-30102026-ap" />
+    <author>
+      <name>Eurostat</name>
+      <uri>http://ec.europa.eu/eurostat</uri>
+    </author>
+    <id>https://ec.europa.eu/eurostat/product?code=2-30102026-ap</id>
+    <updated>2026-10-30T10:00:00Z</updated>
+    <published>2026-10-30T10:00:00Z</published>
+    <summary type="html">In the third quarter of 2026, seasonally adjusted GDP increased by 0.4% in the euro area and by 0.5% in the EU, compared with the previous quarter, according to a preliminary flash estimate published by Eurostat, the statistical office of the European Union. In the second quarter of 2026, GDP had...</summary>
+  </entry>
+  <entry>
+    <title>GDP up by 0.2% and employment up by 0.1% in the euro area</title>
+    <link rel="alternate" href="https://ec.europa.eu/eurostat/product?code=2-14112025-ap" />
+    <author>
+      <name>Eurostat</name>
+      <uri>http://ec.europa.eu/eurostat</uri>
+    </author>
+    <id>https://ec.europa.eu/eurostat/product?code=2-14112025-ap</id>
+    <updated>2025-11-14T10:00:00Z</updated>
+    <published>2025-11-14T10:00:00Z</published>
+    <summary type="html">In the third quarter of 2025, seasonally adjusted GDP increased by 0.2% in the euro area and by 0.3% in the EU, compared with the previous quarter, according to a flash estimate published by Eurostat, the statistical office of the European Union. In the second quarter of 2025, GDP had increased b...</summary>
+  </entry>
+  <entry>
+    <title>GDP up by 0.3% and employment up by 0.2% in the euro area</title>
+    <link rel="alternate" href="https://ec.europa.eu/eurostat/product?code=2-05122025-ap" />
+    <author>
+      <name>Eurostat</name>
+      <uri>http://ec.europa.eu/eurostat</uri>
+    </author>
+    <id>https://ec.europa.eu/eurostat/product?code=2-05122025-ap</id>
+    <updated>2025-12-05T10:00:00Z</updated>
+    <published>2025-12-05T10:00:00Z</published>
+    <summary type="html">In the third quarter of 2025, seasonally adjusted GDP increased by 0.3% in the euro area and by 0.4% in the EU, compared with the previous quarter, according to an estimate published by Eurostat, the statistical office of the European Union. In the second quarter of 2025, GDP had increased by 0.1...</summary>
+  </entry>
+  <entry>
+    <title>GDP up by 0.3% and employment up by 0.2% in the euro area</title>
+    <link rel="alternate" href="https://ec.europa.eu/eurostat/product?code=2-14082024-ap" />
+    <author>
+      <name>Eurostat</name>
+      <uri>http://ec.europa.eu/eurostat</uri>
+    </author>
+    <id>https://ec.europa.eu/eurostat/product?code=2-14082024-ap</id>
+    <updated>2024-08-14T09:00:00Z</updated>
+    <published>2024-08-14T09:00:00Z</published>
+    <summary type="html">Following recommendations for a harmonised European revision policy for national accounts and balance of payments, EU countries are carrying out a benchmark revision of their national accounts estimates in 2024. The purpose of this benchmark revision is to implement changes introduced by the amen...</summary>
+  </entry>
+  <entry>
+    <title>GDP up by 0.3% in both the euro area and the EU</title>
+    <link rel="alternate" href="https://ec.europa.eu/eurostat/product?code=2-30072024-ap" />
+    <author>
+      <name>Eurostat</name>
+      <uri>http://ec.europa.eu/eurostat</uri>
+    </author>
+    <id>https://ec.europa.eu/eurostat/product?code=2-30072024-ap</id>
+    <updated>2024-07-30T09:00:00Z</updated>
+    <published>2024-07-30T09:00:00Z</published>
+    <summary type="html">Following recommendations for a harmonised European revision policy for national accounts and balance of payments, EU countries will carry out a benchmark revision of their national accounts estimates in 2024. The purpose of this benchmark revision is to implement changes introduced by the amende...</summary>
+  </entry>
+  <entry>
+    <title>GDP up by 0.2% and employment up by 0.2% in the euro area</title>
+    <link rel="alternate" href="https://ec.europa.eu/eurostat/product?code=2-06092024-ap" />
+    <author>
+      <name>Eurostat</name>
+      <uri>http://ec.europa.eu/eurostat</uri>
+    </author>
+    <id>https://ec.europa.eu/eurostat/product?code=2-06092024-ap</id>
+    <updated>2024-09-06T09:00:00Z</updated>
+    <published>2024-09-06T09:00:00Z</published>
+    <summary type="html">Following recommendations for a harmonised European revision policy for national accounts and balance of payments, EU countries are carrying out a benchmark revision of their national accounts estimates in 2024. The purpose of this benchmark revision is to implement changes introduced by the amen...</summary>
+  </entry>
+  <entry>
+    <title>GDP and employment flash estimates for the second quarter of 2020: GDP down by 12.1% and employment down by 2.8% in the euro area</title>
+    <link rel="alternate" href="https://ec.europa.eu/eurostat/product?code=2-14082020-ap" />
+    <author>
+      <name>Eurostat</name>
+      <uri>http://ec.europa.eu/eurostat</uri>
+    </author>
+    <id>https://ec.europa.eu/eurostat/product?code=2-14082020-ap</id>
+    <updated>2020-08-14T09:00:00Z</updated>
+    <published>2020-08-14T09:00:00Z</published>
+    <summary type="html">GDP growth in the euro area and EU: In the second quarter 2020, still marked by COVID-19 containment measures in most Member States, seasonally adjusted GDP decreased by 12.1% in the euro area and by 11.7% in the EU compared with the previous quarter, according to a flash estimate published by Eu...</summary>
+  </entry>
+  <entry>
+    <title>Preliminary flash estimate for the second quarter of 2020: GDP down by 12.1% in the euro area and by 11.9% in the EU</title>
+    <link rel="alternate" href="https://ec.europa.eu/eurostat/product?code=2-31072020-bp" />
+    <author>
+      <name>Eurostat</name>
+      <uri>http://ec.europa.eu/eurostat</uri>
+    </author>
+    <id>https://ec.europa.eu/eurostat/product?code=2-31072020-bp</id>
+    <updated>2020-07-31T09:00:00Z</updated>
+    <published>2020-07-31T09:00:00Z</published>
+    <summary type="html">In the second quarter 2020, still marked by COVID-19 containment measures in most Member States, seasonally adjusted GDP decreased by 12.1% in the euro area and by 11.9% in the EU, compared with the previous quarter, according to a preliminary flash estimate published by Eurostat, the statistical...</summary>
+  </entry>
+  <entry>
+    <title>Euro area annual inflation up to 0.3%</title>
+    <link rel="alternate" href="https://ec.europa.eu/eurostat/product?code=02-02062015-bp" />
+    <author>
+      <name>Eurostat</name>
+      <uri>http://ec.europa.eu/eurostat</uri>
+    </author>
+    <id>https://ec.europa.eu/eurostat/product?code=02-02062015-bp</id>
+    <updated>2015-06-02T09:00:00Z</updated>
+    <published>2015-06-02T09:00:00Z</published>
+    <summary type="html">Euro area annual inflation is expected to be 0.3% in May 2015, up from 0.0% in April, according to a flash estimate from Eurostat, the statistical office of the European Union.</summary>
+  </entry>
+  <entry>
+    <title>GDP up by 0.3% in the euro area and by 0.4% in the EU28</title>
+    <link rel="alternate" href="https://ec.europa.eu/eurostat/product?code=2-13022015-ap" />
+    <author>
+      <name>Eurostat</name>
+      <uri>http://ec.europa.eu/eurostat</uri>
+    </author>
+    <id>https://ec.europa.eu/eurostat/product?code=2-13022015-ap</id>
+    <updated>2015-02-13T10:00:00Z</updated>
+    <published>2015-02-13T10:00:00Z</published>
+    <summary type="html">Seasonally adjusted GDP rose by 0.3% in the euro area (EA18) and by 0.4% in the EU28 during the fourth quarter of 2014, compared with the previous quarter, according to flash estimates published by Eurostat, the statistical office of the European Union. In the third quarter of 2014, GDP grew by 0...</summary>
+  </entry>
+  <entry>
+    <title>Euro area annual inflation down to -0.6%</title>
+    <link rel="alternate" href="https://ec.europa.eu/eurostat/product?code=2-30012015-bp" />
+    <author>
+      <name>Eurostat</name>
+      <uri>http://ec.europa.eu/eurostat</uri>
+    </author>
+    <id>https://ec.europa.eu/eurostat/product?code=2-30012015-bp</id>
+    <updated>2015-01-30T10:00:00Z</updated>
+    <published>2015-01-30T10:00:00Z</published>
+    <summary type="html">Euro area annual inflation is expected to be -0.6% in January 2015, down from -0.2% in December 2014, according to a flash estimate from Eurostat, the statistical office of the European Union.</summary>
+  </entry>
+  <entry>
+    <title>Government debt fell to 92.1% of GDP in euro area</title>
+    <link rel="alternate" href="https://ec.europa.eu/eurostat/product?code=2-22012015-ap" />
+    <author>
+      <name>Eurostat</name>
+      <uri>http://ec.europa.eu/eurostat</uri>
+    </author>
+    <id>https://ec.europa.eu/eurostat/product?code=2-22012015-ap</id>
+    <updated>2015-01-22T10:00:00Z</updated>
+    <published>2015-01-22T10:00:00Z</published>
+    <summary type="html">At the end of the third quarter of 2014, the government debt to GDP ratio in the euro area (EA18) stood at 92.1%, compared with 92.7% at the end of the second quarter of 2014. In the EU28, the ratio decreased from 87.0% to 86.6%. This decrease in the EU28 government debt to GDP ratio comes after ...</summary>
+  </entry>
+  <entry>
+    <title>GDP per capita in the EU in 2013: seven capital regions among the ten most prosperous</title>
+    <link rel="alternate" href="https://ec.europa.eu/eurostat/product?code=1-21052015-ap" />
+    <author>
+      <name>Eurostat</name>
+      <uri>http://ec.europa.eu/eurostat</uri>
+    </author>
+    <id>https://ec.europa.eu/eurostat/product?code=1-21052015-ap</id>
+    <updated>2015-05-21T09:00:00Z</updated>
+    <published>2015-05-21T09:00:00Z</published>
+    <summary type="html">In 2013, regional GDP per capita, expressed in terms of purchasing power standards, ranged from 27% of the EU28 average in the French overseas department of Mayotte, to 325% of the average in Inner London in the United Kingdom.</summary>
+  </entry>
+</feed>

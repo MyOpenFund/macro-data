@@ -57,6 +57,7 @@ RAW_OBS_SCHEMA = pa.schema(
         pa.field("vintage_label", pa.string()),
         pa.field("curve_id", pa.string()),
         pa.field("tenor_months", pa.float64()),
+        pa.field("observed_at", pa.timestamp("us", tz="UTC")),
     ]
 )
 

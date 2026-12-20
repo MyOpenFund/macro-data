@@ -1,0 +1,41 @@
+ 
+ 
+ 
+16/2023  -  1 February 2023 
+ 
+Flash estimate - January 2023 
+Euro area annual inflation down to 8.5% 
+ 
+Euro area annual inflation is expected to be 8.5% in January 2023, down from 9.2% in December according to a 
+flash estimate from Eurostat, the statistical office of the European Union. 
+Looking at the main components of euro area inflation, energy is expected to have the highest annual rate in 
+January (17.2%, compared with 25.5% in December), followed by food, alcohol & tobacco (14.1%, compared with 
+13.8% in December), non-energy industrial goods (6.9%, compared with 6.4% in December) and services (4.2%, 
+compared with 4.4% in December). 
+All-items HICP
+Food, alcohol & 
+tobacco
+Energy
+Non-energy industrial 
+goods
+Services
+0 2 4 6 8 10 12 14 16 18 20
+Euro area annual inflation, January 2023, %
+ 
+Euro area annual inflation and its components, % 
+Weights
+(‰)
+Monthly 
+rate
+2023 Jan 22 Aug 22 Sep 22 Oct 22 Nov 22 Dec 22 Jan 23 Jan 23
+All-items HICP 1000.0   5.1   9.1   9.9   10.6    10.1    9.2   8.5e  -0.4e
+All-items excluding:
+> energy   897.0ep   2.5   5.8   6.4   6.9   7.0   7.2   7.3e  -0.3e
+> energy, unprocessed food   852.0ep   2.4   5.5   6.0   6.4   6.6   6.9   7.0e  -0.4e
+> energy, food, alcohol & tobacco   697.5ep   2.3   4.3   4.8   5.0   5.0   5.2   5.2e  -0.8e
+Food, alcohol & tobacco   199.5ep   3.5   10.6    11.8    13.1    13.6    13.8    14.1e    1.4e
+> processed food, alcohol & tobacco   154.5ep   3.0   10.5    11.5    12.4    13.6    14.3    14.9e    1.4e
+> unprocessed food    44.9ep   5.2   11.0    12.7    15.5    13.8    12.0    11.6e    1.3e
+Energy   103.0ep   28.8    38.6    40.7    41.5    34.9    25.5    17.2e   -0.9e
+Non-energy industrial goods   262.3ep   2.1   5.1   5.5   6.1   6.1   6.4   6.9e  -1.8e
+Services   435.2ep   2.3   3.8   4.3   4.3   4.2   4.4   4.2e  -0.2e
