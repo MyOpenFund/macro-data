@@ -32,10 +32,9 @@ __all__ = [
 ]
 
 KNOWN_AT_KINDS = ("published", "collected")
-# Zone used for the end-of-day fallback when a provider has no entry below. New York is later than
-# every European zone, so an unknown provider never gets an earlier time than its own end of day
-# for US and European providers (configurable through the tz argument).
-DEFAULT_TZ = "America/New_York"
+# Zone of the end-of-day fallback when a provider has no entry below: the latest zone on Earth, so
+# an unknown provider never gets an end of day earlier than its own (override with tz=).
+DEFAULT_TZ = "Etc/GMT+12"
 PROVIDER_TZ = {
     "bls": "America/New_York",
     "bea": "America/New_York",
@@ -45,7 +44,7 @@ PROVIDER_TZ = {
     "nyfed": "America/New_York",
     "philly": "America/New_York",
     "cleveland": "America/New_York",
-    "alfred": "America/New_York",
+    "alfred": "America/Chicago",  # FRED/ALFRED vintage dates are St. Louis dates
     "treasury": "America/New_York",
     "eurostat": "Europe/Luxembourg",
     "ecb": "Europe/Berlin",
@@ -101,14 +100,19 @@ def load_rules(path: Path | None = None) -> list[ReleaseRule]:
     rows = tomllib.loads(raw).get("rule", [])
     out: list[ReleaseRule] = []
     seen: set[tuple[str, str, date]] = set()
+    fields = {"provider", "release", "local_time", "tz", "effective_from", "source_url"}
     for r in rows:
-        hh, mm = (int(x) for x in str(r["local_time"]).split(":"))
+        if set(r) != fields:
+            raise ValueError(f"release rule {r}: needs exactly the keys {sorted(fields)}")
+        eff = r["effective_from"]
+        if not isinstance(eff, date) or isinstance(eff, datetime):
+            raise ValueError(f"release rule {r}: effective_from must be a TOML date")
         rule = ReleaseRule(
             provider=r["provider"],
             release=r["release"],
-            local_time=time(hh, mm),
+            local_time=time.fromisoformat(str(r["local_time"])),
             tz=r["tz"],
-            effective_from=r["effective_from"],
+            effective_from=eff,
             source_url=r["source_url"],
         )
         key = (rule.provider, rule.release, rule.effective_from)
@@ -119,9 +123,17 @@ def load_rules(path: Path | None = None) -> list[ReleaseRule]:
     return out
 
 
+def _local(day: date, at: time, tz: str) -> datetime:
+    """A wall-clock time as UTC; an ambiguous or skipped local time takes the later instant."""
+    zone = ZoneInfo(tz)
+    a = datetime.combine(day, at, tzinfo=zone).astimezone(UTC)
+    b = datetime.combine(day, at, tzinfo=zone).replace(fold=1).astimezone(UTC)
+    return max(a, b)
+
+
 def end_of_day(day: date, tz: str) -> datetime:
     """23:59:59 local time on ``day`` in zone ``tz``, as UTC."""
-    return datetime.combine(day, time(23, 59, 59), tzinfo=ZoneInfo(tz)).astimezone(UTC)
+    return _local(day, time(23, 59, 59), tz)
 
 
 def release_known_at(
@@ -138,10 +150,18 @@ def release_known_at(
     ``tz`` is the zone of the end-of-day fallback (default: the provider's zone in PROVIDER_TZ,
     else DEFAULT_TZ).
     """
+    zone = tz or PROVIDER_TZ.get(provider, DEFAULT_TZ)
     if calendar_time is not None:
-        return KnownAt(
-            _require_aware(calendar_time, "calendar_time"), "published", "release_calendar"
-        )
+        at = _require_aware(calendar_time, "calendar_time")
+        local = at.astimezone(ZoneInfo(zone))
+        if local.date() < day:
+            raise ValueError(
+                f"calendar_time {at.isoformat()} is before the release day {day}: "
+                "keep the later date"
+            )
+        if local.time() == time(0, 0):
+            raise ValueError(f"calendar_time {at.isoformat()} looks date-only")
+        return KnownAt(at, "published", "release_calendar")
     in_force = [
         r
         for r in rules
@@ -149,9 +169,7 @@ def release_known_at(
     ]
     if in_force:
         rule = max(in_force, key=lambda r: r.effective_from)
-        at = datetime.combine(day, rule.local_time, tzinfo=ZoneInfo(rule.tz))
-        return KnownAt(at, "published", "release_rule")
-    zone = tz or PROVIDER_TZ.get(provider, DEFAULT_TZ)
+        return KnownAt(_local(day, rule.local_time, rule.tz), "published", "release_rule")
     return KnownAt(end_of_day(day, zone), "published", "date_end_of_day")
 
 
@@ -167,5 +185,14 @@ def _business_days_between(a: date, b: date) -> int:
 
 
 def dates_agree(alfred_day: date, calendar_day: date, tolerance_bdays: int = 1) -> bool:
-    """True when the two dates are at most ``tolerance_bdays`` business days apart."""
-    return _business_days_between(alfred_day, calendar_day) <= tolerance_bdays
+    """True when the two dates are at most ``tolerance_bdays`` business days apart.
+
+    Two different dates are always at least 1 apart (a weekend date never matches Friday at
+    tolerance 0). Holidays count as business days, which errs toward reporting a mismatch.
+    """
+    if tolerance_bdays < 0:
+        raise ValueError("tolerance_bdays must be >= 0")
+    n = _business_days_between(alfred_day, calendar_day)
+    if alfred_day != calendar_day:
+        n = max(n, 1)
+    return n <= tolerance_bdays

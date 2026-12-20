@@ -42,8 +42,38 @@ def test_effective_from_picks_latest():
 
 
 def test_no_rule_end_of_day():
-    k = release_known_at("nobody", "nothing", date(2026, 6, 15), RULES)
+    k = release_known_at("nobody", "nothing", date(2026, 6, 15), RULES, tz="America/New_York")
     assert k == KnownAt(utc(2026, 6, 16, 3, 59, 59), "published", "date_end_of_day")
+    # unknown provider, no zone: the latest zone on Earth (UTC-12)
+    k = release_known_at("nobody", "nothing", date(2026, 6, 15), RULES)
+    assert k.at == utc(2026, 6, 16, 11, 59, 59)
+
+
+def test_alfred_end_of_day_is_central():
+    k = release_known_at("alfred", "vintage", date(2026, 6, 15), RULES)
+    assert k.at == utc(2026, 6, 16, 4, 59, 59)
+
+
+def test_before_effective_from_falls_to_end_of_day():
+    k = release_known_at("nyfed", "empire_state", date(2001, 6, 15), RULES)
+    assert k.basis == "date_end_of_day" and k.at == utc(2001, 6, 16, 3, 59, 59)
+    k = release_known_at("nyfed", "empire_state", date(2001, 7, 1), RULES)
+    assert k.basis == "release_rule"
+
+
+def test_calendar_time_on_earlier_day_or_midnight_refused():
+    with pytest.raises(ValueError, match="before the release day"):
+        release_known_at(
+            "bls", "cpi", date(2026, 2, 13), RULES, calendar_time=utc(2026, 2, 12, 13, 30)
+        )
+    with pytest.raises(ValueError, match="date-only"):
+        release_known_at("bls", "cpi", date(2026, 2, 12), RULES, calendar_time=utc(2026, 2, 12, 5))
+
+
+def test_ambiguous_local_time_takes_later_instant():
+    rules = [ReleaseRule("x", "r", time(1, 30), "America/New_York", date(1990, 1, 1), "https://a")]
+    # 2026-11-01 01:30 happens twice in New York: 05:30Z (EDT) and 06:30Z (EST)
+    assert release_known_at("x", "r", date(2026, 11, 1), rules).at == utc(2026, 11, 1, 6, 30)
 
 
 def test_no_rule_uses_given_zone():
@@ -95,6 +125,9 @@ def test_dates_agree():
     assert not dates_agree(tue, fri)
     assert dates_agree(tue, fri, tolerance_bdays=2)
     assert dates_agree(fri, fri, tolerance_bdays=0)
+    assert not dates_agree(date(2026, 12, 19), fri, tolerance_bdays=0)
+    with pytest.raises(ValueError):
+        dates_agree(fri, mon, tolerance_bdays=-1)
 
 
 def test_rules_file_rows_have_sources():
@@ -111,5 +144,11 @@ def test_duplicate_rule_refused(tmp_path):
         'effective_from=1990-01-01\nsource_url="https://a"\n'
     )
     p.write_text(row + row)
+    with pytest.raises(ValueError):
+        load_rules(p)
+    p.write_text(row.replace("effective_from=1990-01-01", 'effective_from="1990-01-01"'))
+    with pytest.raises(ValueError):
+        load_rules(p)
+    p.write_text(row + 'note="x"\n')
     with pytest.raises(ValueError):
         load_rules(p)
