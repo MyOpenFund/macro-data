@@ -418,7 +418,7 @@ def cmd_surprises(args, run_id: str) -> list[StepResult]:
     from open_data_store.reader import Store
 
     from macro_data.contracts import MACRO_SURPRISES
-    from macro_data.surprises import compute_surprises
+    from macro_data.surprises import compute_surprises, new_rows_only
 
     try:
         cfg = StoreConfig.from_env()
@@ -428,8 +428,15 @@ def cmd_surprises(args, run_id: str) -> list[StepResult]:
     res = StepResult("surprises")
     with Store.open(cfg) as store:
         out = compute_surprises(store, full_catalog(_archive()), since=since)
+        published = (
+            store.read_asof(MACRO_SURPRISES.table_name, vintages=True)
+            if store.is_published(MACRO_SURPRISES.table_name)
+            else MACRO_SURPRISES.schema.empty_table()
+        )
+    fresh = new_rows_only(out.table, published)
+    res.counts = {"computed": out.table.num_rows, "new": fresh.num_rows}
+    out = type(out)(fresh, out.findings)
     res.findings.extend(out.findings)
-    res.counts = {"surprises": out.table.num_rows}
     if not out.table.num_rows:
         return [res]
     pub = publish(

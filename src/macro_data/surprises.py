@@ -60,6 +60,9 @@ __all__ = [
 ]
 
 EPSILON = timedelta(microseconds=1)
+# AR estimation needs at least this many target observations per parameter for a lag order to
+# be a candidate (a saturated fit on a short tier-B history is degenerate).
+MIN_OBS_PER_PARAM = 3
 
 
 @dataclass(frozen=True)
@@ -82,7 +85,20 @@ NOWCAST_FOR = {
     "us_gdp_real": ("us_gdpnow", "gdpnow"),
 }
 SURVEY_FOR = {"us_gdp_real": ("us_spf_rgdp_h2", "us_spf_rgdp_h1", "philly_spf")}
-FIRST_ROUND = {"bea.gdp": "advance", "eurostat.gdp": "preliminary_flash", "eurostat.hicp": "flash"}
+
+
+def _round(entry, first: Mapping) -> str:
+    """Round of a first print, from where it came from (never assumed from the release id)."""
+    src = first["source_code"]
+    if entry.release_id == "bea.gdp" and src in ("alfred", "philly_rtdsm"):
+        return "advance"
+    if src == "eurostat_releases":
+        if entry.frequency == "Q":
+            quarter_end = _step(first["period_start"], -3) - timedelta(days=1)
+            lag = (first["known_at"].date() - quarter_end).days
+            return "preliminary_flash" if lag <= 35 else "flash"
+        return "flash"
+    return "single"
 
 
 @dataclass
@@ -148,6 +164,31 @@ def _rows_by_label(store, series_id: str) -> list[dict]:
     return [r for rows in v.rows.values() for r in rows if r["pit_tier"] != "C"]
 
 
+SURPRISE_KEY = (
+    "source_code",
+    "series_id",
+    "valid_date",
+    "round",
+    "method",
+    "method_version",
+    "expectation_source",
+    "rule_version",
+)
+
+
+def new_rows_only(table: pa.Table, published: pa.Table) -> pa.Table:
+    """Rows whose key is not published yet. A published surprise is never restated: data that
+    arrive later (a backfill) would change it, and the store refuses a republish with different
+    values; restating is a new ``method_version`` (or ``rule_version``)."""
+    if not published.num_rows or not table.num_rows:
+        return table
+    have = {
+        tuple(r[k] for k in SURPRISE_KEY) for r in published.select(list(SURPRISE_KEY)).to_pylist()
+    }
+    keep = [tuple(r[k] for k in SURPRISE_KEY) not in have for r in table.to_pylist()]
+    return table.filter(pa.array(keep))
+
+
 def compute_surprises(
     store,
     catalog: Catalog,
@@ -189,12 +230,22 @@ def compute_surprises(
             start = first["period_start"]
             at_release = vint.asof(released)
             levels = {d: r["value"] for d, r in at_release.items()}
-            levels[start] = first["value"]  # the first print, from its own source
+            same_source = start in at_release and (
+                at_release[start]["source_code"] == first["source_code"]
+            )
+            if kind != "level" and not same_source:
+                # S3: a growth actual is computed inside ONE vintage; a first print from another
+                # source than the revision vintage cannot be combined with it
+                findings.append(Finding("actual_mixed_sources", sid, first["period"]))
+                continue
+            levels[start] = first["value"]  # the first print
             actual = transform(levels, start, kind, entry.frequency)
             if actual is None:
                 findings.append(Finding("actual_unavailable", sid, first["period"]))
                 continue
-            prev_start = _step(start, {"M": 1, "Q": 3}.get(entry.frequency, 1))
+            prev_start = _step(
+                start, {"M": 1, "Q": 3}.get(entry.frequency, 1) * _lag(entry.frequency, kind)
+            )
             inputs_known = [released]
             if kind != "level" and prev_start in at_release:
                 inputs_known.append(at_release[prev_start]["known_at"])
@@ -236,7 +287,7 @@ def compute_surprises(
                         "source_doc_id": None,
                         "series_id": sid,
                         "reference_period": first["period"],
-                        "round": FIRST_ROUND.get(entry.release_id or "", "single"),
+                        "round": _round(entry, first),
                         "release_id": entry.release_id or "unknown",
                         "released_at": released,
                         "actual": actual,
@@ -247,7 +298,9 @@ def compute_surprises(
                         "method_version": spec.version,
                         "expectation_source": exp_source,
                         "expectation_known_at": exp_known,
-                        "params_json": json.dumps(dict(spec.params), sort_keys=True),
+                        "params_json": json.dumps(
+                            {**dict(spec.params), "min_history": min_history}, sort_keys=True
+                        ),
                     }
                 )
     out.sort(key=lambda r: (r["series_id"], r["valid_date"], r["method"], r["method_version"]))
@@ -264,17 +317,30 @@ def _expected(spec, sid, entry, start, released, kind, vint, nowcasts, survey, f
     if spec.method == "nowcast" and nowcasts is not None:
         row = nowcasts.asof(before).get(start)
         if row is None:
+            findings.append(Finding("nowcast_missing", sid, start.isoformat()))
             return None
         return row["value"], row["known_at"], NOWCAST_FOR[sid][1]
     if spec.method == "survey" and survey is not None:
         if entry.frequency != "Q":
             return None  # survey surprises on quarterly releases only (spec §9)
         h2_rows, h1_rows = survey
-        cands = [r for r in h2_rows if r["valid_date"] == start and r["known_at"] <= before]
+        cands = [
+            r
+            for r in h2_rows
+            if r["valid_date"] == start and r["known_at"] <= before and r["status"] != "withdrawn"
+        ]
         if not cands:
             return None
         h2 = max(cands, key=lambda r: r["known_at"])
-        h1 = next((r for r in h1_rows if r["vintage_label"] == h2["vintage_label"]), None)
+        jumpoff = [
+            r
+            for r in h1_rows
+            if r["vintage_label"] == h2["vintage_label"]
+            and r["valid_date"] == _step(start, 3)
+            and r["known_at"] <= before
+            and r["status"] != "withdrawn"
+        ]
+        h1 = max(jumpoff, key=lambda r: r["known_at"]) if jumpoff else None
         if h1 is None or not h1["value"]:
             findings.append(Finding("survey_jumpoff_missing", sid, h2["vintage_label"] or ""))
             return None
@@ -286,25 +352,47 @@ def _expected(spec, sid, entry, start, released, kind, vint, nowcasts, survey, f
     return None
 
 
+def _prev(start: date, frequency: str) -> date:
+    if frequency == "W":
+        return start - timedelta(days=7)
+    return _step(start, {"M": 1, "Q": 3}.get(frequency, 1))
+
+
 def _naive(spec, sid, entry, start, before, kind, vint, findings):
     vintage = vint.asof(before)
     if not vintage:
         return None
-    months = {"M": 1, "Q": 3}.get(entry.frequency)
-    if months is None:
+    if entry.frequency not in ("M", "Q", "W"):
+        findings.append(Finding("naive_unsupported_frequency", sid, entry.frequency))
         return None
-    floor = _step(start, 12 * int(spec.params["window_years"]))
+    if entry.frequency == "W" and kind != "level":
+        findings.append(Finding("naive_unsupported_frequency", sid, f"W {kind}"))
+        return None
+    floor = start - timedelta(days=366 * int(spec.params["window_years"]))
     levels = {d: r["value"] for d, r in vintage.items()}
     periods = sorted(d for d in levels if floor <= d < start)
-    if not periods or periods[-1] != _step(start, months):
+    if not periods or periods[-1] != _prev(start, entry.frequency):
         findings.append(Finding("naive_gap", sid, start.isoformat()))
         return None
+    # a consecutive run ending just before the period: a missing period never compresses lags
+    run = [periods[-1]]
+    for d in reversed(periods[:-1]):
+        if _prev(run[-1], entry.frequency) != d:
+            break
+        run.append(d)
+    periods = run[::-1]
     ys = [transform(levels, d, kind, entry.frequency) for d in periods]
-    ys = [y for y in ys if y is not None and math.isfinite(y)]
+    while ys and (ys[0] is None or not math.isfinite(ys[0])):
+        ys.pop(0)  # the first period has no predecessor for a growth transform
+    if any(y is None or not math.isfinite(y) for y in ys):
+        findings.append(Finding("naive_gap", sid, start.isoformat()))
+        return None
     max_p = int(spec.params["max_p"])
-    if len(ys) < max_p + 3:
+    try:
+        fit = fit_ar(np.array(ys), max_p=max_p, min_obs_per_param=MIN_OBS_PER_PARAM)
+    except ValueError:
+        findings.append(Finding("naive_short_history", sid, f"{start} ({len(ys)} points)"))
         return None
     y = np.array(ys)
-    fit = fit_ar(y, max_p=max_p)
     known = max(vintage[d]["known_at"] for d in periods)
     return forecast_one(fit, y), known, "ar_bic"

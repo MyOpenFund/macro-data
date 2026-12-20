@@ -26,16 +26,18 @@ def _design(y: np.ndarray, p: int, start: int) -> tuple[np.ndarray, np.ndarray]:
     return x, y[start:]
 
 
-def fit_ar(y: np.ndarray, *, max_p: int = 4) -> ArFit:
+def fit_ar(y: np.ndarray, *, max_p: int = 4, min_obs_per_param: int = 3) -> ArFit:
     """Fit AR(p), p in 1..max_p by BIC on a common sample (the first ``max_p`` points are
-    conditioning values for every p, so the criteria compare the same observations)."""
+    conditioning values for every p, so the criteria compare the same observations). A lag
+    order is a candidate only with at least ``min_obs_per_param`` target observations per
+    parameter; none → ValueError (a saturated fit on a short history is degenerate)."""
     y = np.asarray(y, dtype=float)
     if y.ndim != 1 or not np.all(np.isfinite(y)):
         raise ValueError("fit_ar needs a finite 1-d series")
-    if len(y) < max_p + 3:
-        raise ValueError(f"fit_ar needs at least {max_p + 3} points, got {len(y)}")
     best = None
     for p in range(1, max_p + 1):
+        if len(y) - max_p < min_obs_per_param * (p + 1):
+            continue
         x, target = _design(y, p, max_p)
         beta, *_ = np.linalg.lstsq(x, target, rcond=None)
         resid = target - x @ beta
@@ -46,6 +48,10 @@ def fit_ar(y: np.ndarray, *, max_p: int = 4) -> ArFit:
         if best is None or bic < best[0]:
             dof = max(n - (p + 1), 1)
             best = (bic, ArFit(p, beta[1:].copy(), float(beta[0]), float(np.sqrt(rss / dof))))
+    if best is None:
+        raise ValueError(
+            f"fit_ar needs at least {max_p + min_obs_per_param * 2} points, got {len(y)}"
+        )
     return best[1]
 
 

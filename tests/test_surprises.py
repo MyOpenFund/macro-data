@@ -297,3 +297,19 @@ def test_read_surprises(tmp_path):
         assert t.num_rows and all(r["released_at"] <= released(20) for r in t.to_pylist())
         assert t.schema.metadata[b"metadata_basis"] == b"latest"
     _ = SURVEY_V1
+
+
+def test_published_surprises_are_never_restated(results):
+    from macro_data.surprises import new_rows_only
+
+    base, _ = results
+    t = base.table
+    assert new_rows_only(t, t).num_rows == 0
+    assert new_rows_only(t, t.slice(0, 5)).num_rows == t.num_rows - 5
+
+
+def test_params_record_min_history(results):
+    base, _ = results
+    import json
+
+    assert json.loads(base.table.to_pylist()[0]["params_json"])["min_history"] == 24

@@ -25,3 +25,10 @@ def test_bad_inputs():
         fit_ar(np.array([1.0, 2.0, 3.0]))
     with pytest.raises(ValueError):
         fit_ar(np.array([1.0, np.nan] * 10))
+
+
+def test_short_history_is_refused_not_saturated():
+    with pytest.raises(ValueError):
+        fit_ar(np.linspace(1.0, 2.0, 9), max_p=4)  # 5 targets: even p=1 needs 6
+    fit = fit_ar(np.linspace(1.0, 2.0, 12) + np.sin(np.arange(12)), max_p=4)
+    assert fit.p == 1  # 8 targets: p=2 would need 9
