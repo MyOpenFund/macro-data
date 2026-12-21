@@ -384,4 +384,5 @@ def test_pull_write_reader_lock_fails_before_fetch(tmp_path, private_tmp):
     finally:
         holder.kill()
         holder.wait()
+        holder.stdout.close()
     assert not any("observations" in u for u in seen)

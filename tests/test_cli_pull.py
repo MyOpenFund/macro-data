@@ -160,6 +160,7 @@ def test_pull_cli_locked_store(monkeypatch, tmp_path, capsys):
     finally:
         holder.kill()
         holder.wait()
+        holder.stdout.close()
     err = capsys.readouterr().err
     assert p.store_config.catalog in err and "Traceback" not in err
 
