@@ -445,9 +445,9 @@ def _run(
             Finding(
                 "no_release_calendar",
                 entry.series_id,
-                f"no {entry.release_id} calendar in this store: release times come from the "
-                "rules; a store holding the calendar can date a release later (the hour, or the "
-                "day when the calendar places it after the vintage day)",
+                f"no {entry.release_id} calendar captured in this store: times come from the "
+                "rules; a store whose daily job captured the calendar before a release can date "
+                "that release later (the hour, or the day after the vintage day)",
             )
         )
     steps.append(read_step)

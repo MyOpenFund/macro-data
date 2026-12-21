@@ -72,11 +72,13 @@ Rules:
   capture: tier C on a first pull, finding `capture_source_tier_c`). Other segments are skipped
   with `segment_skipped` / `first_release_source_skipped`; an entry with none served raises
   `ValueError`.
-- **Release times without a store:** no calendar is fetched; times come from the release rules
-  and each vintage keeps ALFRED's vintage day (finding `no_release_calendar`). A store holding the
-  BLS/BEA/Eurostat calendars can date a release later: the hour on an exceptional day, or the
-  day when the calendar places the release after ALFRED's vintage day. The live and store modes
-  of a consumer can therefore differ; the no-store time is never later than the store's.
+- **Release times without a store:** times come from the release rules and each vintage keeps
+  ALFRED's vintage day (finding `no_release_calendar`). A store dates a release by its
+  BLS/BEA/Eurostat calendar only when the daily job captured that calendar before the release
+  (`build.calendar_times`), so a calendar fetched at pull time would change nothing. Releases
+  before a store's daily job started date the same in both modes; later ones can be dated later
+  by the store (an unusual hour, or a calendar day after ALFRED's vintage day), never earlier. A
+  consumer with both modes treats the store as the reference.
 - Errors: a failed fetch, build or publish is not raised (`status` is `error`, `table` has the
   read helper's columns and no row). Raised before any store work: `ValueError` (arguments,
   unsupported entry, busy store), `UnknownSeries`, `UserCatalogError`; while resolving a code

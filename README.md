@@ -80,11 +80,13 @@ What to know:
   point-in-time); repeat `pull --write` into a local store and values seen in later captures are
   tier B. Curves from Treasury, calendars, nowcasts and Philadelphia Fed files need the operator
   commands.
-- **Release times without a store:** `pull` fetches no release calendar, so times come from
-  `calendar/rules.toml` and the day from ALFRED's vintage date (finding `no_release_calendar`).
-  A store holding the calendars can date a release later: the hour on a day a publisher
-  releases at an unusual time, or the day when the calendar places the release after ALFRED's
-  vintage date.
+- **Release times without a store:** times come from `calendar/rules.toml` and the day from
+  ALFRED's vintage date (finding `no_release_calendar`). A store dates a release by its calendar
+  only when the daily job captured that calendar **before** the release (a later capture never
+  re-dates rows), so fetching a calendar at pull time would change nothing. For every release
+  before a store's daily job started, both give the same `known_at`; after that, the store can
+  date a release later (an unusual hour, or a calendar day after ALFRED's vintage date). When a
+  store exists, it is the reference.
 - A local store admits one process at a time (DuckDB file catalogue).
 - If a later release adds one of your ad-hoc codes to the catalogue, every command stops with
   `user_entry_shadowed` and the fix: remove the entry and start a fresh home.
@@ -188,9 +190,9 @@ Every choice the method does not fix is a parameter with a documented default.
 - ECB RTD `Delete` rows carry their date in `VALID_TO` with an empty `VALID_FROM`; the parser
   refuses them (`parse_error`) for the euro-area tier-A series; found on real data 2026-12-21,
   fix pending.
-- `pull` without a store times releases by rule only (no calendar fetched): a store holding the
-  calendars can date a release later (the hour, or the day when the calendar places it after
-  ALFRED's vintage date).
+- `pull` without a store times releases by rule only: a store whose daily job captured the
+  release calendar before a release can date it later (the hour, or the day after ALFRED's
+  vintage date); releases before the daily job started date the same either way.
 - Editing a user-catalogue entry after a `--write` pull re-dates published rows: not supported,
   start a fresh local home.
 - An exceptional release published at another time than its rule (a shutdown delay) gets the
