@@ -351,3 +351,37 @@ def test_pull_no_store_reads_user_catalog_never_writes(tmp_path, monkeypatch, pr
     res = pull("T5YIE", transport=router())
     assert res.status == "ok" and path.read_bytes() == before
     assert pull("xx_fred_t10yie", transport=router()).table.num_rows > 0
+
+
+def test_pull_write_reader_lock_fails_before_fetch(tmp_path, private_tmp):
+    import subprocess
+    import sys
+
+    p = init_local(tmp_path / "home")
+    env = dict(os.environ)
+    for line in p.env_lines():
+        name, value = line.removeprefix("export ").split("=", 1)
+        env[name] = value.strip("'")
+    holder = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            "import time\n"
+            "from open_data_store.config import StoreConfig\n"
+            "from open_data_store.reader import Store\n"
+            "with Store.open(StoreConfig.from_env()):\n"
+            "    print('held', flush=True); time.sleep(60)\n",
+        ],
+        env=env,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    seen = []
+    try:
+        assert holder.stdout.readline().strip() == "held"
+        with pytest.raises(ValueError, match="in use by another process"):
+            pull("CPILFESL", profile=p, write=True, transport=router(seen))
+    finally:
+        holder.kill()
+        holder.wait()
+    assert not any("observations" in u for u in seen)

@@ -561,6 +561,9 @@ def publish_store(cfg, run_id: str, *, backup_dir: Path | None) -> StepResult:
     tables = sorted({c.table_name for c in contracts()} | {"sources_v1"})
     rep = publish_pending(cfg, run_id=run_id, tables=tables)
     res.counts = {"exit_code": rep.exit_code}
+    fatal = getattr(rep, "fatal", None)
+    if fatal:
+        res.findings.append(Finding("publish_failed", cfg.catalog, str(fatal)))
     if rep.exit_code == 3:
         res.worsen("degraded")
     elif rep.exit_code != 0:

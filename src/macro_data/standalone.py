@@ -337,6 +337,23 @@ def _open_store(cfg: StoreConfig):
         yield store
 
 
+def _check_writable(cfg: StoreConfig) -> None:
+    """Open the catalogue for writing once: a reader or writer in another process holds a lock
+    the publisher would hit after the fetches (a DuckDB file catalogue admits one writer and no
+    reader beside it)."""
+    from open_data_store.lake import connect
+
+    try:
+        connect(cfg, read_only=False).close()
+    except Exception as exc:  # noqa: BLE001 - duckdb raises its own IOException
+        if "lock" in str(exc).lower():
+            raise ValueError(
+                f"store catalogue {cfg.catalog} is in use by another process (a DuckDB file "
+                "catalogue admits one process at a time); retry when it has finished"
+            ) from exc
+        raise
+
+
 def _run(
     entry: CatalogEntry,
     meta_result: FetchResult | None,
@@ -369,8 +386,7 @@ def _run(
     )
 
     run_id = new_run_id()
-    with _open_store(profile.store_config):  # fail before any fetch when the store is busy
-        pass
+    _check_writable(profile.store_config)  # fail before any fetch when the store is busy
     archive = RawArchive(profile.archive)
     resolved = StepResult("resolve", counts={"segments": len(entry.segments)})
     resolved.findings.extend(skipped)

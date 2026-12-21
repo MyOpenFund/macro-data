@@ -306,3 +306,19 @@ def test_make_adapter_transport_rate(source, rate):
     a = make_adapter(source, CAT, transport=httpx.MockTransport(lambda r: httpx.Response(200)))
     expected = fred.RATE_PER_MIN if rate is None else rate
     assert a._client.interval == pytest.approx(60.0 / expected)
+
+
+def test_publish_store_reports_fatal(monkeypatch, tmp_path):
+    import macro_data.pipeline as pipeline
+
+    class Rep:
+        exit_code = 1
+        fatal = "Could not set lock on file"
+
+    monkeypatch.setattr(pipeline, "publish_pending", lambda *a, **k: Rep())
+    cfg = StoreConfig(data_root=tmp_path / "store", catalog=str(tmp_path / "meta.ducklake"))
+    res = pipeline.publish_store(cfg, "r", backup_dir=None)
+    assert res.status == "error"
+    assert [(f.code, f.detail) for f in res.findings] == [
+        ("publish_failed", "Could not set lock on file")
+    ]

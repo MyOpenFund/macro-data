@@ -34,7 +34,7 @@ export FRED_API_KEY=...                # never written to any file by macro-data
 
 ```
 macro-data pull UNRATE --as-of 2020-03-01        # US unemployment as known on 1 March 2020
-macro-data pull T10YIE                           # any FRED series, as known now
+macro-data pull UMCSENT                          # any FRED series, as known now
 macro-data pull CPIAUCSL --first-release         # first published value of every month
 macro-data pull GDPC1 --vintages 2020-01-01 2020-12-31 --out gdp.parquet
 ```
@@ -72,6 +72,8 @@ What to know:
   early, so `--as-of D` does not yet see a vintage dated D. A catalogue series (`UNRATE` is
   `us_unemployment_rate`) keeps its exact release rule (08:30 New York for BLS data). Editing an
   entry after a `--write` pull re-dates published rows: not supported, start a fresh home.
+- Long daily FRED series (more than 2,000 vintage dates, e.g. `DGS10`, `T10YIE`) fail for now
+  with FRED's 400: see Known limits.
 - **Served sources:** ALFRED and the ECB Real-Time Database keep every vintage (tier A: a single
   pull is point-in-time). ECB, Eurostat and Bundesbank series serve today's values only: a first
   pull is tier C, refused unless `--allow-tier-c` (then today's values, labelled, not
