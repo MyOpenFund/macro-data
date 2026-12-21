@@ -44,6 +44,7 @@ __all__ = [
     "FredAdapter",
     "KEY_ENV",
     "MAX_VINTAGES_PER_REQUEST",
+    "VINTAGES_PER_WINDOW",
     "RATE_PER_MIN",
     "vintage_windows",
 ]
@@ -54,6 +55,9 @@ RATE_PER_MIN = int(os.environ.get("MACRO_DATA_FRED_RATE_PER_MIN", "60"))
 PAGE_LIMIT = 100_000
 # FRED's maximum vintage dates per observations request (stated in its 400 answer, 2026-12-21)
 MAX_VINTAGES_PER_REQUEST = 2000
+# Windows hold fewer: FRED counted 2,001 vintage dates in a window its own vintagedates list
+# sized at 2,000 (DGS10, live 2026-12-21)
+VINTAGES_PER_WINDOW = 1900
 VINTAGEDATES_LIMIT = 10_000
 REALTIME_START = "1776-07-04"
 REALTIME_END = "9999-12-31"
@@ -189,7 +193,7 @@ class FredAdapter:
         group = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
         vd_results, dates = self._vintage_dates(key, group)
         yield from vd_results
-        windows = vintage_windows(dates, MAX_VINTAGES_PER_REQUEST)
+        windows = vintage_windows(dates, VINTAGES_PER_WINDOW)
         for w, (start, end) in enumerate(windows):
             yield from self._window(key, group, w, len(windows), start, end)
 

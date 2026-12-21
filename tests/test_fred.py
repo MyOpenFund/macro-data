@@ -196,7 +196,10 @@ def test_vintagedates_paged(monkeypatch):
     out = list(a.fetch(FetchRequest("observations", ("X",))))
     vd = [p for name, p in seen if name == "vintagedates"]
     assert [p.get("offset", "0") for p in vd] == ["0", "10000"]
-    assert len([p for name, p in seen if name == "observations"]) == 6
+    from macro_data.adapters.fred import VINTAGES_PER_WINDOW
+
+    windows = -(-12000 // VINTAGES_PER_WINDOW)
+    assert len([p for name, p in seen if name == "observations"]) == windows
     assert [r.kind for r in out].count("vintagedates") == 2
 
 
@@ -223,3 +226,15 @@ def test_complete_needs_every_window():
     assert not _complete([page(0, 2, "0", "2"), page(1, 2)])
     assert _complete([page(0, 2, "0", "2"), page(0, 2, "1", "2"), page(1, 2)])
     assert _complete([page(None, None)])  # an archived fetch from before windows
+
+
+def test_windows_keep_a_margin_under_fred_limit():
+    # FRED counted 2,001 vintage dates in a window its own vintagedates list sized at 2,000
+    # (DGS10, live 2026-12-21): windows hold at most VINTAGES_PER_WINDOW < the limit
+    from macro_data.adapters.fred import MAX_VINTAGES_PER_REQUEST, VINTAGES_PER_WINDOW
+
+    assert VINTAGES_PER_WINDOW < MAX_VINTAGES_PER_REQUEST
+    seen = []
+    a = FredAdapter("k", _windowed_client(4000, seen), frequency={"X": "D"})
+    list(a.fetch(FetchRequest("observations", ("X",))))
+    assert len([p for name, p in seen if name == "observations"]) == 3

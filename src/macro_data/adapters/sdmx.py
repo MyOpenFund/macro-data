@@ -15,7 +15,8 @@ fetch is a tier-B capture. ``EcbRtdAdapter`` reads the ECB Real-Time Database wi
 ``includeHistory=true``: each vintage is a set of changed rows with its ``VALID_FROM`` (Economic
 Bulletin vintage date) and ``ACTION`` (``Replace`` or ``Delete``). A ``Delete`` with an empty
 ``VALID_FROM`` is dated by its ``VALID_TO`` (the deletion time; read from live answers, no ECB
-document found); any other row without ``VALID_FROM`` is a ``ParseError``.
+document found), unless a ``Replace`` of the same period follows it later the same day (a
+reload, no withdrawal); any other row without ``VALID_FROM`` is a ``ParseError``.
 """
 
 from __future__ import annotations
@@ -222,9 +223,32 @@ class EcbRtdAdapter:
         rows = _rows(result.payload, result.request_key)
         if rows and not {"ACTION", "VALID_FROM"} <= set(rows[0]):
             raise ParseError(f"{result.request_key}: no ACTION/VALID_FROM: not a history answer")
+        # A Delete reloaded later the same day (the ECB deletes and re-adds a period one second
+        # apart, live 2026-12-21) is no withdrawal at day granularity: the day ends with the
+        # Replace. A Delete with no same-day reload stays a withdrawal.
+        reloaded = {
+            (r["TIME_PERIOD"], r["VALID_FROM"][:10])
+            for r in rows
+            if (r.get("ACTION") or "").strip() != "Delete" and r.get("VALID_FROM")
+        }
         out = []
         for r in rows:
             action = (r.get("ACTION") or "").strip()
+            deleted_at = (r.get("VALID_TO") or "").strip()
+            if (
+                action == "Delete"
+                and not r["VALID_FROM"]
+                and deleted_at
+                and (r["TIME_PERIOD"], deleted_at[:10]) in reloaded
+                and any(
+                    x["TIME_PERIOD"] == r["TIME_PERIOD"]
+                    and (x.get("VALID_FROM") or "")[:10] == deleted_at[:10]
+                    and x["VALID_FROM"] > deleted_at
+                    for x in rows
+                    if (x.get("ACTION") or "").strip() != "Delete"
+                )
+            ):
+                continue
             stamp = r["VALID_FROM"]
             if not stamp and action == "Delete" and (r.get("VALID_TO") or "").strip():
                 # a deletion carries its date in VALID_TO (live answers, 2026-12-21)

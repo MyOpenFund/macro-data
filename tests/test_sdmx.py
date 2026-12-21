@@ -216,3 +216,34 @@ def test_rtd_replace_without_valid_from_raises():
 def test_rtd_row_without_dates_raises():
     with pytest.raises(ParseError, match="VALID_FROM"):
         EcbRtdAdapter().parse(_rtd(payload=_one_row(ACTION="Delete")))
+
+
+def test_rtd_delete_then_same_day_replace_is_no_withdrawal():
+    head = (FIX / "rtd_hicp_history.csv").read_text().splitlines()[0]
+    cols = head.split(",")
+
+    def line(**kw):
+        row = dict.fromkeys(cols, "")
+        row.update(TIME_PERIOD="1995-Q1", **kw)
+        return ",".join(row[c] for c in cols)
+
+    payload = (
+        "\n".join(
+            [
+                head,
+                line(OBS_VALUE="1.0", ACTION="Replace", VALID_FROM="2020-12-09T14:30:00Z"),
+                # the live pattern: deleted and reloaded one second later the same day
+                line(ACTION="Delete", VALID_TO="2021-01-20T14:30:00Z"),
+                line(OBS_VALUE="1.1", ACTION="Replace", VALID_FROM="2021-01-20T14:30:01Z"),
+                # a deletion with no same-day reload stays a withdrawal
+                line(ACTION="Delete", VALID_TO="2022-05-04T13:30:00Z"),
+            ]
+        ).encode()
+        + b"\n"
+    )
+    t = EcbRtdAdapter().parse(_rtd(payload=payload)).to_pylist()
+    assert [(r["vintage_day"], r["status"], r["value"]) for r in t] == [
+        (date(2020, 12, 9), "ok", 1.0),
+        (date(2021, 1, 20), "ok", 1.1),
+        (date(2022, 5, 4), "withdrawn", None),
+    ]
