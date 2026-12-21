@@ -25,6 +25,7 @@ from macro_data.adapters.registry import make_adapter as _make_adapter
 from macro_data.archive import ArchiveError, RawArchive
 from macro_data.build import Finding
 from macro_data.catalog import Catalog
+from macro_data.catalog.user import UserCatalogError
 from macro_data.contracts import MACRO_OBSERVATIONS, MACRO_SERIES, contracts
 from macro_data.pipeline import (
     DEGRADING,
@@ -603,7 +604,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except UsageError as exc:  # refused before any work: 1, as market-data; argparse keeps 2
         print(f"macro-data: {exc}", file=sys.stderr)
         return 1
-    except (ArchiveError, ParseError) as exc:
+    except (ArchiveError, ParseError, UserCatalogError) as exc:
         print(f"macro-data: error: {exc}", file=sys.stderr)
         return 1
     return _report(args.name, results, run_id)

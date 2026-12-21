@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -40,6 +41,7 @@ from macro_data.build import (
     calendar_times,
 )
 from macro_data.catalog import Catalog, load_catalog
+from macro_data.catalog.user import USER_CATALOG_ENV, check_shadowed, load_user
 from macro_data.contracts import MACRO_FETCH_LOG, MACRO_OBSERVATIONS, MACRO_RELEASES
 from macro_data.http import HttpError
 from macro_data.sources import sources
@@ -171,10 +173,19 @@ def backfill(
     return res
 
 
-def full_catalog(archive: RawArchive | None = None, paths: Sequence[Path] | None = None) -> Catalog:
+def full_catalog(
+    archive: RawArchive | None = None,
+    paths: Sequence[Path] | None = None,
+    *,
+    user_paths: Sequence[Path] | None = None,
+) -> Catalog:
     """Packaged catalogue plus every FRED-MD/QD column seen in any archived vintage file (a
     mnemonic dropped from a later vintage keeps its history); the newest file's entry wins. An
-    unreadable file is skipped here (the build reports it)."""
+    unreadable file is skipped here (the build reports it).
+
+    Plus the user catalogue (``user_paths``; default: the file named by
+    ``MACRO_DATA_USER_CATALOG``, none when unset). A user entry the packaged or generated
+    catalogue already covers raises ``UserCatalogError``."""
     generated = []
     if archive is not None:
         # oldest first, so a later vintage's entry (title, transform code) replaces an older one
@@ -189,7 +200,18 @@ def full_catalog(archive: RawArchive | None = None, paths: Sequence[Path] | None
                 if have is None or (label, r.fetched_at) >= have[0]:
                     by_id[e.series_id] = ((label, r.fetched_at), e)
         generated = [e for _, e in sorted(by_id.values(), key=lambda x: x[1].series_id)]
-    return load_catalog(paths, generated=generated)
+    if user_paths is None:
+        env = os.environ.get(USER_CATALOG_ENV)
+        user_paths = [Path(env)] if env else []
+    base = load_catalog(paths, generated=generated)
+    user: list = []
+    for p in user_paths:
+        entries = load_user(Path(p))
+        check_shadowed([*base.entries.values(), *user], entries, source=Path(p))
+        user.extend(entries)
+    if not user:
+        return base
+    return load_catalog(paths, generated=[*generated, *user])
 
 
 def calendar_from_archive(
