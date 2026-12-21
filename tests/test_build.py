@@ -627,3 +627,29 @@ def test_mixed_old_and_windowed_fetches(tmp_path):
     alfred_fetch(twice, HISTORY)
     alfred_fetch(twice, HISTORY, at=later, group="g2")
     assert rows_of(build(mixed)) == rows_of(build(twice))
+
+
+def test_two_fetches_cut_at_different_boundaries_no_findings(tmp_path):
+    later = FETCHED + timedelta(days=1)
+    moved = RawArchive(tmp_path / "m")
+    windowed(moved, cut(HISTORY, ["2010-01-01"]), group="w1")
+    windowed(moved, cut(HISTORY, ["2012-01-01"]), at=later, group="w2")
+    twice = RawArchive(tmp_path / "t")
+    alfred_fetch(twice, HISTORY)
+    alfred_fetch(twice, HISTORY, at=later, group="g2")
+    got, want = build(moved), build(twice)
+    assert [f.code for f in got.findings] == [f.code for f in want.findings] == []
+    assert rows_of(got) == rows_of(want)
+
+
+def test_windowed_equals_single_request_full_rows(tmp_path):
+    single = RawArchive(tmp_path / "s")
+    alfred_fetch(single, HISTORY)
+    win = RawArchive(tmp_path / "w")
+    windowed(win, cut(HISTORY, ["2009-01-01", "2010-01-01", "2014-07-01"]))
+    a, b = build(win), build(single)
+    cols = ("valid_date", "known_at", "value", "status", "pit_tier", "initial_backfill")
+    assert [tuple(r[c] for c in cols) for r in a.table.to_pylist()] == [
+        tuple(r[c] for c in cols) for r in b.table.to_pylist()
+    ]
+    assert a.findings == b.findings == []
