@@ -153,16 +153,31 @@ def _groups(archive: RawArchive, source_code: str) -> list[tuple[str, list[Fetch
         groups[(r.request_key, gid)].append((ref, r))
     out = []
     for (_key, _gid), pages in groups.items():
-        pages.sort(key=lambda p: (int(p[1].request.get("page", "0")), p[0]))
+        pages.sort(
+            key=lambda p: (
+                int(p[1].request.get("window", "0")),
+                int(p[1].request.get("page", "0")),
+                p[0],
+            )
+        )
         out.append((pages[0][0], [p[1] for p in pages], pages))
     out.sort(key=lambda g: (g[2][0][1].fetched_at, g[0]))
     return [(fid, rs) for fid, rs, _ in out]
 
 
 def _complete(pages: list[FetchResult]) -> bool:
-    expected = int(pages[0].request.get("pages", "1"))
-    seen = {int(p.request.get("page", "0")) for p in pages}
-    return seen == set(range(expected))
+    """Every page of every real-time window (one window for fetches archived before windows)."""
+    windows = int(pages[0].request.get("windows", "1"))
+    by_window: dict[int, list[FetchResult]] = defaultdict(list)
+    for p in pages:
+        by_window[int(p.request.get("window", "0"))].append(p)
+    if set(by_window) != set(range(windows)):
+        return False
+    for ps in by_window.values():
+        expected = int(ps[0].request.get("pages", "1"))
+        if {int(p.request.get("page", "0")) for p in ps} != set(range(expected)):
+            return False
+    return True
 
 
 def _time_of(

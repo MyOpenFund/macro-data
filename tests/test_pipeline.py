@@ -3,6 +3,7 @@ from datetime import UTC, date, datetime
 
 import httpx
 import pytest
+from fred_mock import is_vintagedates, vintagedates
 from open_data_store.config import StoreConfig
 from open_data_store.publisher import approve_contract, publish_pending
 from open_data_store.reader import Store
@@ -57,10 +58,12 @@ OBS = {
 def adapter(fail_on=None, calls=None):
     def handler(req):
         sid = req.url.params["series_id"]
-        if calls is not None:
-            calls.append(sid)
-        if sid == fail_on:
-            return httpx.Response(503)
+        if is_vintagedates(req):  # the first request of every series fetch
+            if calls is not None:
+                calls.append(sid)
+            if sid == fail_on:
+                return httpx.Response(503)
+            return vintagedates(OBS)
         return httpx.Response(200, json=OBS)
 
     cl = RateLimitedClient(
@@ -80,7 +83,8 @@ def built(archive):
 
 def test_dry_run_writes_nothing(archive, tmp_path):
     res = fetch(adapter(), [FetchRequest("observations", KEYS)], archive, write=False)
-    assert res.status == "ok" and res.counts["fetched"] == 4
+    # one vintagedates answer and one observations page per series
+    assert res.status == "ok" and res.counts["fetched"] == 8
     assert not archive.root.exists() or not any(archive.root.rglob("*.bin"))
     fetch(adapter(), [FetchRequest("observations", KEYS)], archive)
     b = built(archive)
@@ -98,7 +102,8 @@ def test_dry_run_writes_nothing(archive, tmp_path):
 def test_publish_writes_landing_batches(archive, tmp_path):
     fetch(adapter(), [FetchRequest("observations", KEYS)], archive)
     b = built(archive)
-    assert b.status == "ok" and b.counts == {"observations": 8, "fetch_log": 4}
+    # the fetch log has a row per archived answer, vintagedates included
+    assert b.status == "ok" and b.counts == {"observations": 8, "fetch_log": 8}
     landing = tmp_path / "landing"
     tables = {
         MACRO_OBSERVATIONS: b.tables["macro_observations"],
@@ -125,6 +130,8 @@ def test_backfill_resumes_after_failure(archive):
 
 def test_parse_error_is_error(archive):
     def handler(req):
+        if is_vintagedates(req):
+            return vintagedates(OBS)
         return httpx.Response(200, content=b'{"count": 1, "obs": []}')
 
     cl = RateLimitedClient("alfred", rate_per_min=60000, transport=httpx.MockTransport(handler))
@@ -280,12 +287,12 @@ def test_make_adapter_transport():
 
     def handler(req):
         seen.append(req.url.path)
-        return httpx.Response(200, json=OBS)
+        return vintagedates(OBS) if is_vintagedates(req) else httpx.Response(200, json=OBS)
 
     a = make_adapter("alfred", CAT, transport=httpx.MockTransport(handler))
     a._key = "dummy"
     list(a.fetch(FetchRequest("observations", ("AAA",))))
-    assert seen and seen[0].endswith("series/observations")
+    assert any(p.endswith("series/observations") for p in seen)
 
 
 def test_make_adapter_unknown_source():

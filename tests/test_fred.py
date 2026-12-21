@@ -93,18 +93,21 @@ def test_fetch_pages_and_redacts_key(monkeypatch):
 
     def handler(req):
         assert req.url.params["api_key"] == "secret-key"
+        if req.url.path.endswith("/series/vintagedates"):
+            return httpx.Response(200, json={"count": 1, "vintage_dates": ["2001-01-01"]})
         offsets.append(req.url.params["offset"])
         return httpx.Response(200, json={"count": 5, "observations": []})
 
     cl = RateLimitedClient(
         "alfred", rate_per_min=6000, transport=httpx.MockTransport(handler), sleep=lambda s: None
     )
-    pages = list(FredAdapter("secret-key", cl).fetch(FetchRequest("observations", ("X",))))
+    out = list(FredAdapter("secret-key", cl).fetch(FetchRequest("observations", ("X",))))
+    pages = [p for p in out if p.kind == "observations"]
     assert offsets == ["0", "2", "4"]
     assert [p.request["page"] for p in pages] == ["0", "1", "2"]
     assert {p.request["pages"] for p in pages} == {"3"}
     assert len({p.request["fetch_group"] for p in pages}) == 1
-    assert all(p.request["api_key"] == "<redacted>" for p in pages)
+    assert all(p.request["api_key"] == "<redacted>" for p in out)
 
 
 @pytest.mark.live
@@ -114,3 +117,109 @@ def test_live_cpilfesl():
     t = a.parse(pages[0]).to_pylist()
     sep = [r for r in t if r["period"] == "2008-09"]
     assert len(sep) >= 2
+
+
+def _dates(n, start=date(2000, 1, 3)):
+    from datetime import timedelta
+
+    return [(start + timedelta(days=2 * i)).isoformat() for i in range(n)]
+
+
+def test_vintage_windows_boundaries():
+    from macro_data.adapters.fred import vintage_windows
+
+    dates = [date.fromisoformat(d) for d in _dates(4500)]
+    w = vintage_windows(dates, 2000)
+    assert len(w) == 3
+    assert w[0][0] == "1776-07-04" and w[-1][1] == "9999-12-31"
+    assert w[1][0] == dates[2000].isoformat() and w[2][0] == dates[4000].isoformat()
+    # window k ends the day before window k+1's first vintage date
+    assert w[0][1] == date.fromordinal(dates[2000].toordinal() - 1).isoformat()
+    assert w[1][1] == date.fromordinal(dates[4000].toordinal() - 1).isoformat()
+    assert vintage_windows(dates[:2000], 2000) == [("1776-07-04", "9999-12-31")]
+    assert vintage_windows([], 2000) == [("1776-07-04", "9999-12-31")]
+
+
+def _windowed_client(n_dates, seen, *, page_limit_obs=None):
+    dates = _dates(n_dates)
+
+    def handler(req):
+        p = dict(req.url.params)
+        seen.append((req.url.path.rsplit("/", 1)[-1], p))
+        if req.url.path.endswith("/series/vintagedates"):
+            off, lim = int(p.get("offset", "0")), int(p["limit"])
+            return httpx.Response(
+                200, json={"count": len(dates), "vintage_dates": dates[off : off + lim]}
+            )
+        return httpx.Response(200, json={"count": 0, "observations": []})
+
+    return RateLimitedClient(
+        "alfred", rate_per_min=60000, transport=httpx.MockTransport(handler), sleep=lambda s: None
+    )
+
+
+def test_fetch_windows_requests():
+    seen = []
+    a = FredAdapter("k", _windowed_client(4500, seen), frequency={"X": "D"})
+    out = list(a.fetch(FetchRequest("observations", ("X",))))
+    obs = [p for name, p in seen if name == "observations"]
+    assert [(p["realtime_start"], p["realtime_end"]) for p in obs] == [
+        (r.request["realtime_start"], r.request["realtime_end"])
+        for r in out
+        if r.kind == "observations"
+    ]
+    assert len(obs) == 3 and obs[0]["realtime_start"] == "1776-07-04"
+    assert obs[-1]["realtime_end"] == "9999-12-31"
+    pages = [r for r in out if r.kind == "observations"]
+    assert len({r.request["fetch_group"] for r in pages}) == 1
+    assert [r.request["window"] for r in pages] == ["0", "1", "2"]
+    assert {r.request["windows"] for r in pages} == {"3"}
+    assert pages[1].request["window_start"] == obs[1]["realtime_start"]
+    assert [r.kind for r in out].count("vintagedates") == 1
+    assert all(r.request["api_key"] == "<redacted>" for r in out)
+
+
+def test_fetch_short_series_single_window():
+    seen = []
+    a = FredAdapter("k", _windowed_client(1500, seen), frequency={"X": "D"})
+    out = list(a.fetch(FetchRequest("observations", ("X",))))
+    obs = [p for name, p in seen if name == "observations"]
+    assert len(obs) == 1
+    assert (obs[0]["realtime_start"], obs[0]["realtime_end"]) == ("1776-07-04", "9999-12-31")
+    assert [r.request["windows"] for r in out if r.kind == "observations"] == ["1"]
+
+
+def test_vintagedates_paged(monkeypatch):
+    monkeypatch.setattr("macro_data.adapters.fred.VINTAGEDATES_LIMIT", 10000)
+    seen = []
+    a = FredAdapter("k", _windowed_client(12000, seen), frequency={"X": "D"})
+    out = list(a.fetch(FetchRequest("observations", ("X",))))
+    vd = [p for name, p in seen if name == "vintagedates"]
+    assert [p.get("offset", "0") for p in vd] == ["0", "10000"]
+    assert len([p for name, p in seen if name == "observations"]) == 6
+    assert [r.kind for r in out].count("vintagedates") == 2
+
+
+def test_complete_needs_every_window():
+    from macro_data.build import _complete
+
+    def page(window, windows, page="0", pages="1"):
+        req = {"fetch_group": "g", "page": page, "pages": pages}
+        if windows is not None:
+            req.update(window=str(window), windows=str(windows), window_start="x")
+        return FetchResult(
+            "alfred",
+            "X",
+            "observations",
+            b"{}",
+            "j",
+            datetime(2026, 12, 1, tzinfo=UTC),
+            "ok",
+            request=req,
+        )
+
+    assert _complete([page(0, 3), page(1, 3), page(2, 3)])
+    assert not _complete([page(0, 3), page(2, 3)])
+    assert not _complete([page(0, 2, "0", "2"), page(1, 2)])
+    assert _complete([page(0, 2, "0", "2"), page(0, 2, "1", "2"), page(1, 2)])
+    assert _complete([page(None, None)])  # an archived fetch from before windows
