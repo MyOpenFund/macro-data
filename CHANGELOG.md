@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Standalone use: `macro-data init --local DIR` (a local store with every macro contract
+  approved), `macro-data pull CODE` (one series end to end, any FRED code, with or without a
+  store) and the public module `macro_data.standalone`; ad-hoc FRED series in a user catalogue
+  (`MACRO_DATA_USER_CATALOG`); HTTP errors keep the provider's message (`HttpError.detail`).
 - Package scaffold and CI.
 - Producer-owned open-data-store contracts `macro_series`, `macro_observations`,
   `macro_releases`, `macro_surprises`, `macro_fetch_log` (1.0.0) and source declarations.
