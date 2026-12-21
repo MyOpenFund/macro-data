@@ -13,6 +13,7 @@ import os
 import shlex
 import tempfile
 import warnings
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -309,6 +310,24 @@ def _capture_findings(store, served) -> list[Finding]:
     return out
 
 
+@contextmanager
+def _open_store(cfg: StoreConfig):
+    """``Store.open`` with a readable error when another process holds the file catalogue."""
+    from open_data_store.reader import Store
+
+    try:
+        store = Store.open(cfg)
+    except Exception as exc:  # noqa: BLE001 - duckdb raises its own IOException
+        if "lock" in str(exc).lower():
+            raise ValueError(
+                f"store catalogue {cfg.catalog} is in use by another process (a DuckDB file "
+                "catalogue admits one process at a time); retry when it has finished"
+            ) from exc
+        raise
+    with store:
+        yield store
+
+
 def _run(
     entry: CatalogEntry,
     meta_result: FetchResult | None,
@@ -323,7 +342,6 @@ def _run(
     skipped: list[Finding],
     user_paths: list[Path],
 ) -> tuple[pa.Table, list[StepResult]]:
-    from open_data_store.reader import Store
     from open_data_store.sources import published_sources
 
     from macro_data.adapters.registry import make_adapter
@@ -341,6 +359,8 @@ def _run(
     )
 
     run_id = new_run_id()
+    with _open_store(profile.store_config):  # fail before any fetch when the store is busy
+        pass
     archive = RawArchive(profile.archive)
     resolved = StepResult("resolve", counts={"segments": len(entry.segments)})
     resolved.findings.extend(skipped)
@@ -376,7 +396,7 @@ def _run(
             tables[by_name[name]] = t
         step.tables = {}
     cfg = profile.store_config
-    with Store.open(cfg) as store:
+    with _open_store(cfg) as store:
         sync = catalog_table(archive, catalog, now=datetime.now(UTC))
         if not catalog_unchanged(sync, store):
             tables[MACRO_SERIES] = sync
@@ -389,7 +409,7 @@ def _run(
     steps.append(publish_store(cfg, run_id, backup_dir=backup_dir))
     if steps[-1].status == "error":
         return empty, steps
-    with Store.open(cfg) as store:
+    with _open_store(cfg) as store:
         table, read_step = _read(store, entry, view, as_of, vintages, allow_tier_c)
         read_step.findings.extend(_capture_findings(store, served))
     steps.append(read_step)

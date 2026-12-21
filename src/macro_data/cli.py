@@ -13,9 +13,10 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 from collections.abc import Sequence
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, time
 from pathlib import Path
 
 from macro_data import RULE_VERSION, __version__
@@ -104,7 +105,7 @@ def _check_source(source: str) -> None:
         raise UsageError(f"source {source!r} is not in MACRO_DATA_ADAPTERS ({','.join(enabled)})")
 
 
-def _report(command: str, results: Sequence[StepResult], run_id: str) -> int:
+def _report(command: str, results: Sequence[StepResult], run_id: str, stream=None) -> int:
     status = worst(results)
     doc = {
         "run_id": run_id,
@@ -116,7 +117,7 @@ def _report(command: str, results: Sequence[StepResult], run_id: str) -> int:
         "steps": [r.to_dict() for r in results],
     }
     text = json.dumps(doc, indent=2, sort_keys=True, default=str)
-    print(text)
+    print(text, file=stream or sys.stdout)
     reports = os.environ.get(REPORTS_ENV)
     if reports:
         Path(reports).mkdir(parents=True, exist_ok=True)
@@ -565,6 +566,93 @@ def cmd_init(args, run_id: str) -> list[StepResult]:
     return [res]
 
 
+_DATE_ONLY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def parse_as_of(text: str) -> datetime:
+    """An ISO date (the end of that day, UTC) or an ISO datetime with its zone."""
+    text = text.strip()
+    try:
+        if _DATE_ONLY.match(text):
+            return datetime.combine(date.fromisoformat(text), time(23, 59, 59, 999999), UTC)
+        t = datetime.fromisoformat(text)
+    except ValueError as exc:
+        raise UsageError(f"--as-of {text!r}: not an ISO date or datetime") from exc
+    if t.tzinfo is None or t.utcoffset() is None:
+        raise UsageError(f"--as-of {text!r}: give a zone (e.g. Z or +01:00) or a date only")
+    return t.astimezone(UTC)
+
+
+def _cell(v) -> str:
+    if v is None:
+        return ""
+    if isinstance(v, datetime):
+        u = v.astimezone(UTC)
+        return (
+            u.strftime("%Y-%m-%dT%H:%M:%S")
+            + (f".{u.microsecond:06d}" if u.microsecond else "")
+            + "Z"
+        )
+    if isinstance(v, date):
+        return v.isoformat()
+    return str(v)
+
+
+def write_rows(table, out: Path | None) -> None:
+    """CSV to stdout or to ``out`` (``.csv``); Parquet for a ``.parquet`` file."""
+    import csv
+
+    if out is not None and out.suffix.lower() == ".parquet":
+        import pyarrow.parquet as pq
+
+        pq.write_table(table, out)
+        return
+    if out is not None and out.suffix.lower() != ".csv":
+        raise UsageError(f"--out {out}: use a .csv or .parquet file")
+    f = out.open("w", newline="", encoding="utf-8") if out is not None else sys.stdout
+    try:
+        w = csv.writer(f, lineterminator="\n")
+        w.writerow(table.column_names)
+        for row in table.to_pylist():
+            w.writerow([_cell(row[c]) for c in table.column_names])
+    finally:
+        if out is not None:
+            f.close()
+
+
+def cmd_pull(args, run_id: str) -> int:
+    """One series end to end (standalone); rows on stdout or --out, the report on stderr."""
+    from macro_data import standalone
+    from macro_data.adapters.base import MissingKeyError
+    from macro_data.http import HttpError
+
+    out = Path(args.out) if args.out else None
+    if out is not None and out.suffix.lower() not in (".csv", ".parquet"):
+        raise UsageError(f"--out {out}: use a .csv or .parquet file")
+    view, vintages = "asof", None
+    if args.first_release:
+        view = "first_release"
+    elif args.vintages:
+        try:
+            vintages = tuple(date.fromisoformat(d) for d in args.vintages)
+        except ValueError as exc:
+            raise UsageError(f"--vintages: {exc}") from exc
+        view = "vintages"
+    try:
+        res = standalone.pull(
+            args.code,
+            as_of=parse_as_of(args.as_of) if args.as_of else None,
+            view=view,
+            vintages=vintages,
+            allow_tier_c=args.allow_tier_c,
+            write=args.write,
+        )
+    except (ValueError, KeyError, HttpError, MissingKeyError) as exc:
+        raise UsageError(str(exc)) from exc
+    write_rows(res.table, out)
+    return _report("pull", res.steps, run_id, stream=sys.stderr)
+
+
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="macro-data", description=__doc__.splitlines()[0])
     p.add_argument("--version", action="version", version=__version__)
@@ -592,6 +680,17 @@ def parser() -> argparse.ArgumentParser:
         if name == "fetch":
             sp.add_argument("--kind", choices=("observations", "meta", "release_dates"))
         sp.set_defaults(func=func, name=name)
+
+    pl = sub.add_parser("pull", help="one series end to end (no store unless --write)")
+    pl.add_argument("code", help="a series_id, or any FRED code")
+    pl.add_argument("--as-of", help="ISO date (end of that day, UTC) or ISO datetime with zone")
+    views = pl.add_mutually_exclusive_group()
+    views.add_argument("--first-release", action="store_true", help="first published values")
+    views.add_argument("--vintages", nargs=2, metavar=("START", "END"), help="vintage matrix")
+    pl.add_argument("--allow-tier-c", action="store_true", help="latest-only values, labelled")
+    pl.add_argument("--out", help="write rows to a .csv or .parquet file instead of stdout")
+    pl.add_argument("--write", action="store_true", help="keep it in the configured store")
+    pl.set_defaults(func=cmd_pull, name="pull")
 
     ini = sub.add_parser("init", help="create a local store with the macro contracts approved")
     ini.add_argument("--local", metavar="DIR", help="local home directory (created if absent)")
@@ -621,6 +720,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     run_id = new_run_id()
     try:
         results = args.func(args, run_id)
+        if isinstance(results, int):  # pull printed its own rows and report
+            return results
     except UsageError as exc:  # refused before any work: 1, as market-data; argparse keeps 2
         print(f"macro-data: {exc}", file=sys.stderr)
         return 1
