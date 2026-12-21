@@ -499,3 +499,131 @@ def test_independent_documents_keep_a_late_earlier_release():
     assert [x.value for x in kept[("gdp_flash:qoq", "2026Q1")]] == [0.2, 0.3] and not findings
     dropped = _union_first_seen([t45, t30], [], append_only=True)
     assert [x.value for x in dropped[("gdp_flash:qoq", "2026Q1")]] == [0.3]
+
+
+# --- ALFRED real-time windows (TASK-140) ---------------------------------------------------
+
+
+def windowed(archive, windows, at=FETCHED, group="w1"):
+    """Archive one fetch served as real-time windows: ``windows`` = [(start, obs), ...]."""
+    for w, (start, obs) in enumerate(windows):
+        payload = json.dumps({"count": len(obs), "observations": obs}).encode()
+        archive.put(
+            FetchResult(
+                source_code="alfred",
+                request_key="CPILFESL",
+                kind="observations",
+                payload=payload,
+                content_type="application/json",
+                fetched_at=at,
+                status="ok",
+                request={
+                    "fetch_group": group,
+                    "page": "0",
+                    "pages": "1",
+                    "window": str(w),
+                    "windows": str(len(windows)),
+                    "window_start": start,
+                },
+            )
+        )
+
+
+def rows_of(res):
+    return sorted(
+        (r["valid_date"], r["known_at"], r["value"], r["status"], r["pit_tier"])
+        for r in res.table.to_pylist()
+    )
+
+
+def test_stitch_merges_same_value_across_boundary(tmp_path):
+    a = RawArchive(tmp_path / "a")
+    windowed(
+        a,
+        [
+            ("1776-07-04", [o("2008-09-01", "1.5", "2008-10-16", "2010-12-31")]),
+            ("2011-01-01", [o("2008-09-01", "1.5", "2011-01-01")]),
+        ],
+    )
+    rows = [r for r in build(a).table.to_pylist() if r["valid_date"] == date(2008, 9, 1)]
+    assert [(r["value"], r["status"]) for r in rows] == [(1.5, "ok")]
+
+
+def test_stitch_keeps_revision_at_boundary(tmp_path):
+    a = RawArchive(tmp_path / "a")
+    windowed(
+        a,
+        [
+            ("1776-07-04", [o("2008-09-01", "1.5", "2008-10-16", "2010-12-31")]),
+            ("2011-01-01", [o("2008-09-01", "1.6", "2011-01-01")]),
+        ],
+    )
+    rows = sorted(
+        (r for r in build(a).table.to_pylist() if r["valid_date"] == date(2008, 9, 1)),
+        key=lambda r: r["known_at"],
+    )
+    assert [r["value"] for r in rows] == [1.5, 1.6]
+    assert rows[1]["known_at"].date() == date(2011, 1, 1)
+
+
+def test_stitch_keeps_deletion_at_boundary(tmp_path):
+    a = RawArchive(tmp_path / "a")
+    windowed(
+        a,
+        [
+            ("1776-07-04", [o("2008-09-01", "1.5", "2008-10-16", "2010-12-31")]),
+            ("2011-01-01", [o("2008-10-01", "2.0", "2011-01-01")]),
+        ],
+    )
+    rows = [r for r in build(a).table.to_pylist() if r["valid_date"] == date(2008, 9, 1)]
+    assert [r["status"] for r in sorted(rows, key=lambda r: r["known_at"])] == ["ok", "withdrawn"]
+
+
+HISTORY = [
+    o("2008-09-01", "1.5", "2008-10-16", "2009-02-19"),
+    o("2008-09-01", "1.6", "2009-02-20", "2013-02-20"),
+    o("2008-09-01", "1.7", "2013-02-21"),
+    o("2008-10-01", "2.0", "2008-11-14", "2014-06-30"),
+    o("2008-10-01", ".", "2014-07-01", "2015-01-01"),
+    o("2008-10-01", "2.1", "2015-01-02"),
+]
+
+
+def cut(history, starts):
+    """Serve ``history`` as windows starting at ``starts`` (as FRED does: rows clipped)."""
+    bounds = ["1776-07-04", *starts]
+    ends = [(date.fromisoformat(s) - timedelta(days=1)).isoformat() for s in starts]
+    ends.append("9999-12-31")
+    out = []
+    for lo, hi in zip(bounds, ends, strict=True):
+        obs = []
+        for r in history:
+            if r["realtime_start"] <= hi and r["realtime_end"] >= lo:
+                obs.append(
+                    dict(
+                        r,
+                        realtime_start=max(r["realtime_start"], lo),
+                        realtime_end=min(r["realtime_end"], hi),
+                    )
+                )
+        out.append((lo, obs))
+    return out
+
+
+def test_windowed_equals_single_request(tmp_path):
+    single = RawArchive(tmp_path / "s")
+    alfred_fetch(single, HISTORY)
+    win = RawArchive(tmp_path / "w")
+    windowed(win, cut(HISTORY, ["2010-01-01", "2014-07-01"]))
+    assert rows_of(build(win)) == rows_of(build(single))
+
+
+def test_mixed_old_and_windowed_fetches(tmp_path):
+    later = FETCHED + timedelta(days=1)
+    mixed = RawArchive(tmp_path / "m")
+    alfred_fetch(mixed, HISTORY)
+    windowed(mixed, cut(HISTORY, ["2010-01-01"]), at=later, group="w2")
+    twice = RawArchive(tmp_path / "t")
+    alfred_fetch(twice, HISTORY)
+    alfred_fetch(twice, HISTORY, at=later, group="g2")
+    assert rows_of(build(mixed)) == rows_of(build(twice))
