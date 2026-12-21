@@ -20,59 +20,35 @@ from pathlib import Path
 
 from macro_data import RULE_VERSION, __version__
 from macro_data.adapters.base import Adapter, FetchRequest, ParseError, allowed_adapters
-from macro_data.adapters.calendars import CalendarAdapter
-from macro_data.adapters.eurostat_releases import EurostatReleasesAdapter
-from macro_data.adapters.fred import FredAdapter
-from macro_data.adapters.fredmd import FredMdAdapter
-from macro_data.adapters.gdpnow import GdpNowArchiveAdapter
-from macro_data.adapters.nowcast_cleveland import ClevelandNowcastAdapter
-from macro_data.adapters.philly import PhillyAdapter
-from macro_data.adapters.sdmx import EcbRtdAdapter, SdmxAdapter
-from macro_data.adapters.treasury import TreasuryAdapter
+from macro_data.adapters.registry import SOURCES_WITH_ADAPTER, UnknownSource
+from macro_data.adapters.registry import make_adapter as _make_adapter
 from macro_data.archive import ArchiveError, RawArchive
-from macro_data.build import Finding, build_catalog_rows
+from macro_data.build import Finding
 from macro_data.catalog import Catalog
 from macro_data.contracts import MACRO_OBSERVATIONS, MACRO_SERIES, contracts
 from macro_data.pipeline import (
     DEGRADING,
     StepResult,
     backfill,
-    build,
-    calendar_from_archive,
+    build_source,
+    catalog_rows_equal,  # noqa: F401  (re-exported for tests)
+    catalog_table,
+    catalog_unchanged,
     exit_code,
     fetch,
     full_catalog,
     new_run_id,
     publish,
-    spf_release_dates,
+    publish_store,
     verify,
     worst,
 )
-from macro_data.timing import load_rules
 
 LANDING_ENV = "MACRO_DATA_LANDING"
 REPORTS_ENV = "MACRO_DATA_REPORTS"
 # Where `publish --write` dumps the catalogue before publishing (the store's convention:
 # never publish without a dump). Unset: no dump (a laptop or a test store).
 BACKUP_ENV = "MACRO_DATA_BACKUP_DIR"
-SOURCES_WITH_ADAPTER = (
-    "alfred",
-    "fredmd",
-    "treasury",
-    "ecb",
-    "eurostat",
-    "bundesbank",
-    "ecb_rtd",
-    "philly_rtdsm",
-    "philly_spf",
-    "bls_calendar",
-    "bea_calendar",
-    "eurostat_calendar",
-    "eurostat_releases",
-    "cleveland_nowcast",
-    "atlanta_gdpnow",
-)
-CALENDARS = {"bls_calendar": "bls", "bea_calendar": "bea", "eurostat_calendar": "eurostat"}
 
 
 class UsageError(Exception):
@@ -80,33 +56,10 @@ class UsageError(Exception):
 
 
 def make_adapter(source_code: str, catalog: Catalog, archive: RawArchive | None = None) -> Adapter:
-    if source_code == "treasury":
-        return TreasuryAdapter()
-    if source_code in ("ecb", "eurostat", "bundesbank"):
-        return SdmxAdapter(source_code)
-    if source_code == "ecb_rtd":
-        return EcbRtdAdapter()
-    if source_code == "philly_rtdsm":
-        return PhillyAdapter()
-    if source_code == "philly_spf":
-        dates = spf_release_dates(archive) if archive is not None else {}
-        return PhillyAdapter("philly_spf", release_dates=dates)
-    if source_code in CALENDARS:
-        return CalendarAdapter(CALENDARS[source_code])
-    if source_code == "eurostat_releases":
-        return EurostatReleasesAdapter()
-    if source_code == "cleveland_nowcast":
-        return ClevelandNowcastAdapter()
-    if source_code == "atlanta_gdpnow":
-        return GdpNowArchiveAdapter()
-    if source_code == "alfred":
-        freq = {
-            k: catalog.provider_series("alfred", k).frequency for k in catalog.keys_for("alfred")
-        }
-        return FredAdapter(frequency=freq)
-    if source_code == "fredmd":
-        return FredMdAdapter()
-    raise UsageError(f"no adapter for source {source_code!r} in this version")
+    try:
+        return _make_adapter(source_code, catalog, archive)
+    except UnknownSource as exc:
+        raise UsageError(str(exc)) from exc
 
 
 def _landing() -> Path:
@@ -182,20 +135,7 @@ def _keys(args, catalog: Catalog) -> list[str]:
 def cmd_catalog_sync(args, run_id: str) -> list[StepResult]:
     archive = _archive()
     catalog = full_catalog(archive)
-    now = datetime.now(UTC)
-    redistribution = {}
-    if any(True for _ in archive.iter("alfred", kind="meta")):
-        meta_adapter = FredAdapter()
-        for _ref, r in archive.iter("alfred", kind="meta"):
-            row = meta_adapter.parse(r).to_pylist()[0]
-            redistribution[("alfred", row["provider_key"])] = row["redistribution"]
-    table = build_catalog_rows(
-        catalog,
-        valid_from=now.date(),
-        known_at=now,
-        rule_version=RULE_VERSION,
-        redistribution=redistribution,
-    )
+    table = catalog_table(archive, catalog, now=datetime.now(UTC))
     if getattr(args, "if_changed", False) and _catalog_unchanged(table):
         return [StepResult("catalog sync", counts={"unchanged": table.num_rows})]
     res = publish(
@@ -209,31 +149,12 @@ def cmd_catalog_sync(args, run_id: str) -> list[StepResult]:
     return [res]
 
 
-_CATALOG_VOLATILE = frozenset({"valid_date", "known_at"})
-
-
-def catalog_rows_equal(new_rows: list[dict], stored_rows: list[dict]) -> bool:
-    """The catalogue rows equal the store's latest sync, apart from its date and time."""
-    if not stored_rows:
-        return False
-    latest = max(r["valid_date"] for r in stored_rows)
-    cols = sorted(set(new_rows[0]) - _CATALOG_VOLATILE) if new_rows else []
-
-    def norm(rows):
-        return sorted(tuple(str(r.get(c)) for c in cols) for r in rows)
-
-    return norm(new_rows) == norm([r for r in stored_rows if r["valid_date"] == latest])
-
-
 def _catalog_unchanged(table) -> bool:
     from open_data_store.config import StoreConfig
     from open_data_store.reader import Store
 
     with Store.open(StoreConfig.from_env()) as store:
-        if not store.is_published(MACRO_SERIES.table_name):
-            return False
-        stored = store.read_asof(MACRO_SERIES.table_name, datetime.now(UTC)).to_pylist()
-    return catalog_rows_equal(table.to_pylist(), stored)
+        return catalog_unchanged(table, store)
 
 
 def cmd_fetch(args, run_id: str) -> list[StepResult]:
@@ -368,13 +289,7 @@ def cmd_backfill(args, run_id: str) -> list[StepResult]:
 def _build(args) -> StepResult:
     _check_source(args.source)
     archive = _archive()
-    catalog = full_catalog(archive)
-    adapters = {args.source: make_adapter(args.source, catalog, archive)}
-    rules = load_rules()
-    calendar = None if args.source in CALENDARS else calendar_from_archive(archive, catalog, rules)
-    return build(
-        archive, catalog, rules, adapters, source_code=args.source, release_calendar=calendar
-    )
+    return build_source(archive, full_catalog(archive), args.source)
 
 
 def cmd_build(args, run_id: str) -> list[StepResult]:
@@ -395,34 +310,18 @@ def cmd_build(args, run_id: str) -> list[StepResult]:
 
 def cmd_publish(args, run_id: str) -> list[StepResult]:
     from open_data_store.config import StoreConfig
-    from open_data_store.publisher import publish_pending
 
-    res = StepResult("publish store")
     try:
         cfg = StoreConfig.from_env()
     except RuntimeError as exc:
         raise UsageError(str(exc)) from exc
-    tables = sorted({c.table_name for c in contracts()} | {"sources_v1"})
     if not args.write:
-        res.counts = {"tables": len(tables)}
-        return [res]
+        tables = sorted({c.table_name for c in contracts()} | {"sources_v1"})
+        return [StepResult("publish store", counts={"tables": len(tables)})]
     backup_dir = os.environ.get(BACKUP_ENV)
-    if backup_dir and not getattr(args, "skip_backup", False):
-        from macro_data.backup import BackupError, dump_catalog
-
-        try:
-            dump_catalog(cfg.catalog, Path(backup_dir))
-        except BackupError as exc:  # the store convention: never publish without a dump
-            res.findings.append(Finding("backup_failed", "pg_dump", str(exc)))
-            res.worsen("error")
-            return [res]
-    rep = publish_pending(cfg, run_id=run_id, tables=tables)
-    res.counts = {"exit_code": rep.exit_code}
-    if rep.exit_code == 3:
-        res.worsen("degraded")
-    elif rep.exit_code != 0:
-        res.worsen("error")
-    return [res]
+    if getattr(args, "skip_backup", False):
+        backup_dir = None
+    return [publish_store(cfg, run_id, backup_dir=Path(backup_dir) if backup_dir else None)]
 
 
 def cmd_verify(args, run_id: str) -> list[StepResult]:

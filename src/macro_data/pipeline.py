@@ -451,3 +451,102 @@ def verify(rebuilt: pa.Table, store, *, source_code: str) -> StepResult:
         )
         res.worsen("degraded")
     return res
+
+
+# --- helpers shared by the CLI and macro_data.standalone -------------------------------------
+
+_CATALOG_VOLATILE = frozenset({"valid_date", "known_at"})
+
+
+def catalog_table(archive: RawArchive, catalog: Catalog, *, now: datetime) -> pa.Table:
+    """The ``macro_series`` batch of a catalogue sync; redistribution from archived ALFRED meta."""
+    from macro_data.adapters.fred import FredAdapter
+    from macro_data.build import build_catalog_rows
+
+    redistribution = {}
+    meta_adapter = FredAdapter()
+    for _ref, r in archive.iter("alfred", kind="meta"):
+        row = meta_adapter.parse(r).to_pylist()[0]
+        redistribution[("alfred", row["provider_key"])] = row["redistribution"]
+    return build_catalog_rows(
+        catalog,
+        valid_from=now.date(),
+        known_at=now,
+        rule_version=RULE_VERSION,
+        redistribution=redistribution,
+    )
+
+
+def catalog_rows_equal(new_rows: list[dict], stored_rows: list[dict]) -> bool:
+    """The catalogue rows equal the store's latest sync, apart from its date and time."""
+    if not stored_rows:
+        return False
+    latest = max(r["valid_date"] for r in stored_rows)
+    cols = sorted(set(new_rows[0]) - _CATALOG_VOLATILE) if new_rows else []
+
+    def norm(rows):
+        return sorted(tuple(str(r.get(c)) for c in cols) for r in rows)
+
+    return norm(new_rows) == norm([r for r in stored_rows if r["valid_date"] == latest])
+
+
+def catalog_unchanged(table: pa.Table, store) -> bool:
+    """The store's latest catalogue sync already holds these rows."""
+    from macro_data.contracts import MACRO_SERIES
+
+    if not store.is_published(MACRO_SERIES.table_name):
+        return False
+    stored = store.read_asof(MACRO_SERIES.table_name, datetime.now(UTC)).to_pylist()
+    return catalog_rows_equal(table.to_pylist(), stored)
+
+
+def build_source(
+    archive: RawArchive,
+    catalog: Catalog,
+    source_code: str,
+    *,
+    transport=None,
+) -> StepResult:
+    """Build one source from the whole archive: rules, and the release calendar from the
+    archive (except when the source is itself a calendar)."""
+    from macro_data.adapters.registry import CALENDARS, make_adapter
+    from macro_data.timing import load_rules
+
+    adapters = {source_code: make_adapter(source_code, catalog, archive, transport=transport)}
+    rules = load_rules()
+    calendar = None if source_code in CALENDARS else calendar_from_archive(archive, catalog, rules)
+    return build(
+        archive, catalog, rules, adapters, source_code=source_code, release_calendar=calendar
+    )
+
+
+def publish_store(cfg, run_id: str, *, backup_dir: Path | None) -> StepResult:
+    """Run the open-data-store publisher on the macro tables (and ``sources_v1``), after a
+    catalogue dump when ``backup_dir`` is set (the store's convention: never publish without
+    a dump)."""
+    from macro_data.contracts import contracts
+
+    res = StepResult("publish store")
+    if backup_dir:
+        from macro_data import backup
+
+        try:
+            backup.dump_catalog(cfg.catalog, Path(backup_dir))
+        except backup.BackupError as exc:
+            res.findings.append(Finding("backup_failed", "pg_dump", str(exc)))
+            res.worsen("error")
+            return res
+    tables = sorted({c.table_name for c in contracts()} | {"sources_v1"})
+    rep = publish_pending(cfg, run_id=run_id, tables=tables)
+    res.counts = {"exit_code": rep.exit_code}
+    if rep.exit_code == 3:
+        res.worsen("degraded")
+    elif rep.exit_code != 0:
+        res.worsen("error")
+    return res
+
+
+def publish_pending(cfg, *, run_id: str, tables):
+    from open_data_store.publisher import publish_pending as _publish_pending
+
+    return _publish_pending(cfg, run_id=run_id, tables=tables)
