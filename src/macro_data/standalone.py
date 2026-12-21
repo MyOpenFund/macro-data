@@ -11,17 +11,23 @@ from __future__ import annotations
 
 import os
 import shlex
+import tempfile
+import warnings
 from dataclasses import dataclass
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 import httpx
+import pyarrow as pa
 from open_data_store.config import ENV_CATALOG, ENV_DATA_ROOT, StoreConfig
 
 from macro_data.adapters.base import FetchRequest
 from macro_data.archive import ARCHIVE_ENV, FetchResult
+from macro_data.build import Finding
 from macro_data.catalog import Catalog, CatalogEntry
 from macro_data.catalog.user import USER_CATALOG_ENV, adhoc_entry
 from macro_data.http import HttpError
+from macro_data.pipeline import StepResult
 
 __all__ = [
     "APPROVED_BY",
@@ -29,9 +35,11 @@ __all__ = [
     "PULL_SOURCES",
     "VINTAGE_SOURCES",
     "LocalProfile",
+    "PullResult",
     "UnknownSeries",
     "approve_all",
     "init_local",
+    "pull",
     "resolve",
 ]
 
@@ -196,3 +204,269 @@ def resolve(
     fetched to build an ad-hoc ``xx_fred_*`` entry). ``catalog=None``: the packaged catalogue
     plus the user file."""
     return resolve_with_meta(code, catalog=catalog, fetch_meta=fetch_meta, transport=transport)[0]
+
+
+# --- pull --------------------------------------------------------------------------------------
+
+VIEWS = ("asof", "first_release", "vintages")
+_FETCH_KIND = {"alfred": "observations", "ecb_rtd": "history"}  # capture sources: "data"
+_READ_WARNINGS = {
+    "TierCWarning": "tier_c",
+    "SegmentDivergence": "segment_divergence",
+    "RuleVersionNotPublished": "rule_version_not_published",
+}
+
+
+@dataclass(frozen=True)
+class PullResult:
+    """One pulled series: the read helper's table unchanged, the entry and every step."""
+
+    table: pa.Table
+    series_id: str
+    entry: CatalogEntry
+    steps: list[StepResult]
+    status: str
+
+
+def _served(entry: CatalogEntry) -> tuple[list, list[Finding]]:
+    """The segments pull fetches, and a finding per segment it leaves out."""
+    served, skipped = [], []
+    for s in entry.segments:
+        span = f"vintages {s.vintage_from or 'start'} to {s.vintage_to or 'now'}"
+        if s.source_code == entry.first_release_source:
+            skipped.append(
+                Finding(
+                    "first_release_source_skipped",
+                    f"{s.source_code}:{s.provider_key}",
+                    "first releases come from the revision segments (operator commands fetch "
+                    f"{s.source_code})",
+                )
+            )
+        elif s.source_code in PULL_SOURCES:
+            served.append(s)
+        else:
+            skipped.append(
+                Finding(
+                    "segment_skipped",
+                    f"{s.source_code}:{s.provider_key}",
+                    f"{s.source_code} is not served by pull ({span}): an as_of there reads empty",
+                )
+            )
+    if not served:
+        sources_ = sorted({s.source_code for s in entry.segments})
+        raise ValueError(
+            f"{entry.series_id}: pull serves {', '.join(PULL_SOURCES)}; its sources "
+            f"({', '.join(sources_)}) need the operator commands: macro-data fetch, build, "
+            "publish (README, Operator use)"
+        )
+    return served, skipped
+
+
+def _read(store, entry, view, as_of, vintages, allow_tier_c) -> tuple[pa.Table, StepResult]:
+    from macro_data import read
+
+    res = StepResult("read")
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        if view == "asof":
+            table = read.series_asof(
+                store, entry.series_id, as_of or datetime.now(UTC), allow_tier_c=allow_tier_c
+            )
+        elif view == "first_release":
+            table = read.first_release(store, entry.series_id, as_of=as_of)
+        else:
+            table = read.vintage_matrix(store, entry.series_id, *vintages, as_of=as_of)
+    for w in caught:
+        code = _READ_WARNINGS.get(type(w.message).__name__, "read_warning")
+        res.findings.append(Finding(code, entry.series_id, str(w.message)))
+    res.counts = {"rows": table.num_rows}
+    return table, res
+
+
+def _capture_findings(store, served) -> list[Finding]:
+    out = []
+    for s in served:
+        if s.source_code not in CAPTURE_SOURCES:
+            continue
+        tiers = store.read_asof(
+            "macro_observations",
+            datetime.now(UTC),
+            filters={"source_code": s.source_code, "provider_key": s.provider_key},
+            columns=["pit_tier"],
+            vintages=True,
+        ).column("pit_tier")
+        if "B" not in set(tiers.to_pylist()):
+            out.append(
+                Finding(
+                    "capture_source_tier_c",
+                    f"{s.source_code}:{s.provider_key}",
+                    f"{s.source_code} serves today's values only: a first capture is tier C "
+                    "(refused unless allow_tier_c, then today's values, not point-in-time); repeat "
+                    "`pull --write` into a local store (or run the daily job) and values seen "
+                    "in later captures are tier B",
+                )
+            )
+    return out
+
+
+def _run(
+    entry: CatalogEntry,
+    meta_result: FetchResult | None,
+    profile: LocalProfile,
+    *,
+    view: str,
+    as_of: datetime | None,
+    vintages: tuple[date, date] | None,
+    allow_tier_c: bool,
+    backup_dir: Path | None,
+    transport: httpx.BaseTransport | None,
+    skipped: list[Finding],
+    user_paths: list[Path],
+) -> tuple[pa.Table, list[StepResult]]:
+    from open_data_store.reader import Store
+    from open_data_store.sources import published_sources
+
+    from macro_data.adapters.registry import make_adapter
+    from macro_data.archive import RawArchive
+    from macro_data.contracts import MACRO_SERIES, contracts
+    from macro_data.pipeline import (
+        build_source,
+        catalog_table,
+        catalog_unchanged,
+        fetch,
+        full_catalog,
+        new_run_id,
+        publish,
+        publish_store,
+    )
+
+    run_id = new_run_id()
+    archive = RawArchive(profile.archive)
+    resolved = StepResult("resolve", counts={"segments": len(entry.segments)})
+    resolved.findings.extend(skipped)
+    steps = [resolved]
+    empty = pa.table({})
+    base = full_catalog(archive, user_paths=user_paths)
+    catalog = base if entry.series_id in base.entries else Catalog([*base.entries.values(), entry])
+    served, _ = _served(entry)
+    if meta_result is not None:
+        archive.put(meta_result)
+    by_source: dict[str, list[str]] = {}
+    for s in served:
+        by_source.setdefault(s.source_code, []).append(s.provider_key)
+    for source, keys in by_source.items():
+        adapter = make_adapter(source, catalog, archive, transport=transport)
+        requests = [FetchRequest(_FETCH_KIND.get(source, "data"), tuple(keys))]
+        if source == "alfred" and meta_result is None:
+            requests.insert(0, FetchRequest("meta", tuple(keys)))
+        step = fetch(adapter, requests, archive)
+        step.step = f"fetch {source}"
+        steps.append(step)
+        if step.status == "error":
+            return empty, steps
+    by_name = {c.name: c for c in contracts()}
+    tables: dict = {}
+    for source in by_source:
+        step = build_source(archive, catalog, source)
+        step.step = f"build {source}"
+        steps.append(step)
+        if step.status == "error":
+            return empty, steps
+        for name, t in step.tables.items():
+            tables[by_name[name]] = t
+        step.tables = {}
+    cfg = profile.store_config
+    with Store.open(cfg) as store:
+        sync = catalog_table(archive, catalog, now=datetime.now(UTC))
+        if not catalog_unchanged(sync, store):
+            tables[MACRO_SERIES] = sync
+        published = published_sources(store)
+    steps.append(
+        publish(tables, landing=cfg.landing, run_id=run_id, write=True, published_sources=published)
+    )
+    if steps[-1].status == "error":
+        return empty, steps
+    steps.append(publish_store(cfg, run_id, backup_dir=backup_dir))
+    if steps[-1].status == "error":
+        return empty, steps
+    with Store.open(cfg) as store:
+        table, read_step = _read(store, entry, view, as_of, vintages, allow_tier_c)
+        read_step.findings.extend(_capture_findings(store, served))
+    steps.append(read_step)
+    return table, steps
+
+
+def pull(
+    code: str,
+    *,
+    as_of: datetime | None = None,
+    view: str = "asof",
+    vintages: tuple[date, date] | None = None,
+    allow_tier_c: bool = False,
+    profile: LocalProfile | None = None,
+    write: bool = False,
+    transport: httpx.BaseTransport | None = None,
+) -> PullResult:
+    """One series end to end: resolve, fetch its segments, build, publish, read.
+
+    ``write=False`` (the no-store profile): everything runs in a throwaway local store, removed
+    at the end; ``profile`` and the store environment are ignored (``MACRO_DATA_USER_CATALOG``
+    is read for resolution, never written). ``write=True``: ``profile`` or
+    ``LocalProfile.from_env()``; an ad-hoc FRED code is appended to its user catalogue.
+    ``transport`` serves every HTTP request (tests, or a caller with its own HTTP stack).
+    """
+    from macro_data.catalog.user import append_user, load_user
+    from macro_data.pipeline import full_catalog, worst
+
+    if view not in VIEWS:
+        raise ValueError(f"view must be one of {VIEWS}, got {view!r}")
+    if view == "vintages" and vintages is None:
+        raise ValueError("view='vintages' needs vintages=(start, end)")
+    if as_of is not None and (as_of.tzinfo is None or as_of.utcoffset() is None):
+        raise ValueError("as_of must be timezone-aware")
+    if write:
+        profile = profile or LocalProfile.from_env()
+        user_paths = [profile.user_catalog] if profile.user_catalog else []
+        backup = os.environ.get("MACRO_DATA_BACKUP_DIR")
+        backup_dir = Path(backup) if backup else None
+    else:
+        env = os.environ.get(USER_CATALOG_ENV)
+        user_paths = [Path(env)] if env else []
+        backup_dir = None
+    base = full_catalog(None, user_paths=user_paths)
+    entry, meta, meta_result = resolve_with_meta(code, catalog=base, transport=transport)
+    _served_segments, skipped = _served(entry)
+    adhoc = entry.series_id not in base.entries
+    if write and adhoc and profile.user_catalog is None:
+        raise ValueError(
+            f"{entry.series_id}: an ad-hoc FRED series needs a user catalogue "
+            f"({USER_CATALOG_ENV}); run `macro-data init --local DIR` and source its env file"
+        )
+    kw = dict(
+        view=view,
+        as_of=as_of,
+        vintages=vintages,
+        allow_tier_c=allow_tier_c,
+        transport=transport,
+        skipped=skipped,
+        user_paths=user_paths,
+    )
+    if write:
+        table, steps = _run(entry, meta_result, profile, backup_dir=backup_dir, **kw)
+        status = worst(steps)
+        if adhoc and status != "error":
+            append_user(
+                profile.user_catalog,
+                entry,
+                added=datetime.now(UTC).date(),
+                fred_title=(meta or {}).get("title") or entry.title,
+            )
+            assert any(e.series_id == entry.series_id for e in load_user(profile.user_catalog))
+    else:
+        with tempfile.TemporaryDirectory(prefix="macro-data-pull-") as tmp:
+            temp = init_local(Path(tmp))
+            table, steps = _run(entry, meta_result, temp, backup_dir=None, **kw)
+        status = worst(steps)
+    return PullResult(
+        table=table, series_id=entry.series_id, entry=entry, steps=steps, status=status
+    )
