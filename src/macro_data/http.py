@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import logging
+import re
 import time as _time
 from collections.abc import Callable, Mapping
 from email.utils import parsedate_to_datetime
@@ -29,9 +31,32 @@ for _name in ("httpx", "httpcore"):
 class HttpError(RuntimeError):
     """A request failed after every retry (or with a non-retryable status)."""
 
-    def __init__(self, message: str, status: int | None = None):
+    def __init__(self, message: str, status: int | None = None, detail: str | None = None):
         super().__init__(message)
         self.status = status
+        self.detail = detail
+
+
+DETAIL_MAX_CHARS = 300
+_KEY_PARAM = re.compile(r"(api_key|apikey|key|token)=[^\s&;,]+", re.IGNORECASE)
+
+
+def _detail(resp: httpx.Response, params: Mapping[str, str] | None) -> str | None:
+    """The provider's error text (a JSON ``error_message``, else the body's start), with
+    every secret query value and any ``api_key=...`` scrubbed."""
+    try:
+        doc = json.loads(resp.content)
+        text = doc.get("error_message") if isinstance(doc, dict) else None
+    except ValueError:
+        text = None
+    if not isinstance(text, str):
+        text = resp.content[: DETAIL_MAX_CHARS * 4].decode("utf-8", "replace")
+    text = " ".join(text.split())[:DETAIL_MAX_CHARS]
+    for name, value in (params or {}).items():
+        if value and name.lower() in ("api_key", "apikey", "key", "token") and len(value) >= 4:
+            text = text.replace(value, "<redacted>")
+    text = _KEY_PARAM.sub(lambda m: f"{m.group(1)}=<redacted>", text)
+    return text or None
 
 
 def _retry_after(value: str | None, now: float) -> float | None:
@@ -100,9 +125,9 @@ class RateLimitedClient:
                 if resp.status_code < 400:
                     return resp
                 if resp.status_code not in RETRY_STATUSES:
-                    raise HttpError(
-                        f"{self.source_code}: HTTP {resp.status_code}", resp.status_code
-                    )
+                    detail = _detail(resp, params)
+                    msg = f"{self.source_code}: HTTP {resp.status_code}"
+                    raise HttpError(f"{msg}: {detail}" if detail else msg, resp.status_code, detail)
                 last = f"HTTP {resp.status_code}"
                 delay = _retry_after(resp.headers.get("Retry-After"), self._wall())
             if attempt == MAX_ATTEMPTS - 1:

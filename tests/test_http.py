@@ -93,3 +93,33 @@ def test_key_not_logged_by_httpx(caplog):
     cl, _ = make(lambda req: httpx.Response(200, json={}))
     cl.get("https://x/a", params={"api_key": "SECRETKEY123"})
     assert "SECRETKEY123" not in caplog.text
+
+
+def test_http_error_keeps_provider_message():
+    calls = []
+
+    def handler(req):
+        calls.append(1)
+        return httpx.Response(
+            400,
+            json={"error_code": 400, "error_message": "Bad Request.  The series does not exist."},
+        )
+
+    cl, _ = make(handler)
+    with pytest.raises(HttpError) as exc:
+        cl.get("https://x/a", params={"api_key": "secret"})
+    assert exc.value.status == 400
+    assert "series does not exist" in exc.value.detail
+    assert exc.value.detail in str(exc.value)
+    assert len(calls) == 1
+
+
+def test_http_error_detail_scrubs_key():
+    def handler(req):
+        return httpx.Response(400, text="Bad Request. api_key=abcd1234 is not registered; abcd1234")
+
+    cl, _ = make(handler)
+    with pytest.raises(HttpError) as exc:
+        cl.get("https://x/a", params={"api_key": "abcd1234"})
+    assert "abcd1234" not in str(exc.value)
+    assert "<redacted>" in exc.value.detail

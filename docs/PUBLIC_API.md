@@ -47,6 +47,46 @@ catalogue's `rule_version` itself.
 | `pit_tier`, `known_at_basis` (through `known_at_kind_effective`), `initial_backfill` | frame metadata |
 | `metadata_basis = latest` (schema metadata) | quant-lab's `ex_post_metadata` disclosure: the catalogue and rule version are read latest |
 
+## `macro_data.standalone`
+
+One series end to end, with or without a store (the CLI `init --local` and `pull` wrap it).
+
+| Name | Signature | Returns |
+|---|---|---|
+| `init_local` | `(home, *, approve=True)` | a `LocalProfile`: `home/archive`, `home/store`, `home/catalog.ducklake`, `home/user_catalog.toml`, `home/macro-data.env`; contracts approved; nothing existing rewritten |
+| `approve_all` | `(cfg)` | approves the five macro contracts and `sources`: counts `approved`, `already_approved` |
+| `LocalProfile` | frozen dataclass `home, archive, store_config, user_catalog`; `from_env()`, `env_lines()` | where a store lives |
+| `resolve` | `(code, *, catalog=None, fetch_meta=True, transport=None)` | a catalogue entry: a `series_id`, the FRED key of an entry, else any FRED code (ad-hoc `xx_fred_*`) |
+| `pull` | `(code, *, as_of=None, view="asof", vintages=None, allow_tier_c=False, profile=None, write=False, transport=None)` | `PullResult` |
+| `PullResult` | frozen dataclass `table, series_id, entry, steps, status` | `table` is the read helper's table unchanged |
+| `UnknownSeries` | `KeyError` | not a catalogue series and not a FRED series |
+
+Rules:
+- `view` is `asof` (`series_asof`), `first_release` or `vintages` (`vintage_matrix`, needs
+  `vintages=(start, end)`). A naive `as_of` raises `ValueError`.
+- `write=False` is the **no-store profile**: a throwaway local store, removed at the end; the
+  store environment is ignored (`MACRO_DATA_USER_CATALOG` is read, never written). Reads go
+  through `macro_data.read` over a real open-data-store store, as with a store.
+- `write=True`: `profile` or `LocalProfile.from_env()`; an ad-hoc code needs a user catalogue.
+- Served sources: `PULL_SOURCES` (`alfred`, `ecb_rtd` vintage; `ecb`, `eurostat`, `bundesbank`
+  capture: tier C on a first pull, finding `capture_source_tier_c`). Other segments are skipped
+  with `segment_skipped` / `first_release_source_skipped`; an entry with none served raises
+  `ValueError`.
+- **Release times without a store:** times come from the release rules and each vintage keeps
+  ALFRED's vintage day (finding `no_release_calendar`). A store dates a release by its
+  BLS/BEA/Eurostat calendar only when the daily job captured that calendar before the release
+  (`build.calendar_times`), so a calendar fetched at pull time would change nothing. Releases
+  before a store's daily job started date the same in both modes; later ones can be dated later
+  by the store (an unusual hour, or a calendar day after ALFRED's vintage day), never earlier. A
+  consumer with both modes treats the store as the reference.
+- Errors: a failed fetch, build or publish is not raised (`status` is `error`, `table` has the
+  read helper's columns and no row). Raised before any store work: `ValueError` (arguments,
+  unsupported entry, busy store), `UnknownSeries`, `UserCatalogError`; while resolving a code
+  that is not in the catalogue (its FRED metadata is fetched): `HttpError` (`detail` keeps
+  FRED's message, key scrubbed), `MissingKeyError` (no `FRED_API_KEY`), `ParseError`.
+- `transport` (an `httpx` transport) serves every request: tests, or a caller with its own HTTP
+  stack. The FRED key always comes from `FRED_API_KEY`.
+
 ## `macro_data.contracts`
 
 `contracts()` and the five contract constants `MACRO_SERIES`, `MACRO_OBSERVATIONS`,
@@ -66,5 +106,5 @@ spec's `estimated` kind maps `ESTIMATED_BASES` to it.
 ## Command line
 
 `macro-data catalog sync | fetch | backfill | build | publish | verify | report | surprises |
-acceptance | daily`; dry run unless
+acceptance | daily | init --local | pull`; dry run unless
 `--write`; exit codes 0 ok, 3 degraded, 1 error (usage errors refused before any work included), 2 argparse usage errors.

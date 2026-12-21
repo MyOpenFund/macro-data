@@ -1,6 +1,7 @@
+import dataclasses
 import inspect
 
-from macro_data import contracts, read, sources, vocab
+from macro_data import contracts, read, sources, standalone, vocab
 
 SIGNATURES = {
     read.series_asof: "(store, series_id: 'str', as_of: 'datetime', *, allow_tier_c: 'bool' = "
@@ -18,7 +19,25 @@ SIGNATURES = {
     contracts.contracts: "() -> 'list[Contract]'",
     sources.sources: "() -> 'list[SourceInfo]'",
     sources.source_info: "(code: 'str') -> 'SourceInfo'",
+    standalone.init_local: "(home: 'Path', *, approve: 'bool' = True) -> 'LocalProfile'",
+    standalone.approve_all: "(cfg: 'StoreConfig') -> 'dict[str, int]'",
+    standalone.resolve: "(code: 'str', *, catalog: 'Catalog | None' = None, fetch_meta: 'bool' = "
+    "True, transport: 'httpx.BaseTransport | None' = None) -> 'CatalogEntry'",
+    standalone.pull: "(code: 'str', *, as_of: 'datetime | None' = None, view: 'str' = 'asof', "
+    "vintages: 'tuple[date, date] | None' = None, allow_tier_c: 'bool' = False, profile: "
+    "'LocalProfile | None' = None, write: 'bool' = False, transport: 'httpx.BaseTransport | None' "
+    "= None) -> 'PullResult'",
 }
+
+
+def test_standalone_dataclasses():
+    def names(cls):
+        return [f.name for f in dataclasses.fields(cls)]
+
+    assert names(standalone.LocalProfile) == ["home", "archive", "store_config", "user_catalog"]
+    assert names(standalone.PullResult) == ["table", "series_id", "entry", "steps", "status"]
+    assert issubclass(standalone.UnknownSeries, KeyError)
+    assert standalone.PULL_SOURCES == ("alfred", "ecb_rtd", "ecb", "eurostat", "bundesbank")
 
 
 def test_public_api_contract():

@@ -254,3 +254,71 @@ def test_published_sources_not_restamped(archive, tmp_path):
 
 def test_contracts_partitioned_by_source():
     assert all(c.partition_by == ("source_code",) for c in contracts())
+
+
+def test_publish_store_backup_failure_is_error(monkeypatch, tmp_path):
+    import macro_data.backup as backup
+    import macro_data.pipeline as pipeline
+
+    def boom(catalog, directory, **kw):
+        raise backup.BackupError("pg_dump failed")
+
+    called = []
+    monkeypatch.setattr(backup, "dump_catalog", boom)
+    monkeypatch.setattr(pipeline, "publish_pending", lambda *a, **k: called.append(1))
+    cfg = StoreConfig(data_root=tmp_path / "store", catalog=str(tmp_path / "meta.ducklake"))
+    res = pipeline.publish_store(cfg, "r", backup_dir=tmp_path / "dumps")
+    assert res.status == "error"
+    assert [f.code for f in res.findings] == ["backup_failed"]
+    assert called == []
+
+
+def test_make_adapter_transport():
+    from macro_data.adapters.registry import make_adapter
+
+    seen = []
+
+    def handler(req):
+        seen.append(req.url.path)
+        return httpx.Response(200, json=OBS)
+
+    a = make_adapter("alfred", CAT, transport=httpx.MockTransport(handler))
+    a._key = "dummy"
+    list(a.fetch(FetchRequest("observations", ("AAA",))))
+    assert seen and seen[0].endswith("series/observations")
+
+
+def test_make_adapter_unknown_source():
+    from macro_data.adapters.registry import UnknownSource, make_adapter
+
+    with pytest.raises(UnknownSource):
+        make_adapter("nope", CAT)
+
+
+@pytest.mark.parametrize(
+    "source,rate",
+    [("alfred", None), ("ecb", 30), ("eurostat", 10), ("bundesbank", 20), ("ecb_rtd", 10)],
+)
+def test_make_adapter_transport_rate(source, rate):
+    from macro_data.adapters import fred
+    from macro_data.adapters.registry import make_adapter
+
+    a = make_adapter(source, CAT, transport=httpx.MockTransport(lambda r: httpx.Response(200)))
+    expected = fred.RATE_PER_MIN if rate is None else rate
+    assert a._client.interval == pytest.approx(60.0 / expected)
+
+
+def test_publish_store_reports_fatal(monkeypatch, tmp_path):
+    import macro_data.pipeline as pipeline
+
+    class Rep:
+        exit_code = 1
+        fatal = "Could not set lock on file"
+
+    monkeypatch.setattr(pipeline, "publish_pending", lambda *a, **k: Rep())
+    cfg = StoreConfig(data_root=tmp_path / "store", catalog=str(tmp_path / "meta.ducklake"))
+    res = pipeline.publish_store(cfg, "r", backup_dir=None)
+    assert res.status == "error"
+    assert [(f.code, f.detail) for f in res.findings] == [
+        ("publish_failed", "Could not set lock on file")
+    ]

@@ -20,6 +20,80 @@ Status: under construction (chantier 1). Nothing is released yet.
 - **Conservative times.** When the exact release time is unknown, `known_at` is later, never
   earlier.
 
+## Quick start
+
+You need Python 3.11+ and, for US series, a free FRED key
+(https://fred.stlouisfed.org/docs/api/api_key.html). No other MyOpenFund brick is needed.
+
+```
+pip install myopenfund-macro-data      # until the first release: pip install git+https://github.com/MyOpenFund/macro-data
+export FRED_API_KEY=...                # never written to any file by macro-data
+```
+
+**One series, no store.** `pull` takes a catalogue `series_id`, or **any FRED code**:
+
+```
+macro-data pull UNRATE --as-of 2020-03-01        # US unemployment as known on 1 March 2020
+macro-data pull UMCSENT                          # any FRED series, as known now
+macro-data pull CPIAUCSL --first-release         # first published value of every month
+macro-data pull GDPC1 --vintages 2020-01-01 2020-12-31 --out gdp.parquet
+```
+
+Rows go to stdout as CSV (or `--out file.csv|file.parquet`); the run report goes to stderr. Every
+row carries `known_at` (when the value became known, UTC) and its tier. A date-only `--as-of`
+means the end of that day, UTC. Without `--write` everything runs in a temporary store that is
+removed at the end (DuckDB caches its `ducklake` extension under `~/.duckdb` once per machine).
+
+**Keep the data in a local store.**
+
+```
+macro-data init --local ~/macro      # a local store, every macro contract approved
+source ~/macro/macro-data.env        # sets the store, archive and user-catalogue paths
+macro-data pull UNRATE --write
+```
+
+Then read it from Python, or run any operator command below on that store:
+
+```python
+from datetime import UTC, datetime
+from open_data_store.config import StoreConfig
+from open_data_store.reader import Store
+from macro_data import read
+
+with Store.open(StoreConfig.from_env()) as store:
+    t = read.series_asof(store, "us_unemployment_rate", datetime(2020, 3, 1, tzinfo=UTC))
+```
+
+What to know:
+
+- **Any FRED code** that is not in the catalogue becomes an ad-hoc series `xx_fred_<code>`
+  (area unknown), written to `~/macro/user_catalog.toml` on `--write`. Its release time is
+  unknown, so each vintage is known at the end of its day in Chicago, the next UTC day: never
+  early, so `--as-of D` does not yet see a vintage dated D. A catalogue series (`UNRATE` is
+  `us_unemployment_rate`) keeps its exact release rule (08:30 New York for BLS data). Editing an
+  entry after a `--write` pull re-dates published rows: not supported, start a fresh home.
+- Long daily FRED series (more than 2,000 vintage dates, e.g. `DGS10`, `T10YIE`) fail for now
+  with FRED's 400: see Known limits.
+- **Served sources:** ALFRED and the ECB Real-Time Database keep every vintage (tier A: a single
+  pull is point-in-time). ECB, Eurostat and Bundesbank series serve today's values only: a first
+  pull is tier C, refused unless `--allow-tier-c` (then today's values, labelled, not
+  point-in-time); repeat `pull --write` into a local store and values seen in later captures are
+  tier B. Curves from Treasury, calendars, nowcasts and Philadelphia Fed files need the operator
+  commands.
+- **Release times without a store:** times come from `calendar/rules.toml` and the day from
+  ALFRED's vintage date (finding `no_release_calendar`). A store dates a release by its calendar
+  only when the daily job captured that calendar **before** the release (a later capture never
+  re-dates rows), so fetching a calendar at pull time would change nothing. For every release
+  before a store's daily job started, both give the same `known_at`; after that, the store can
+  date a release later (an unusual hour, or a calendar day after ALFRED's vintage date). When a
+  store exists, it is the reference.
+- A local store admits one process at a time (DuckDB file catalogue).
+- If a later release adds one of your ad-hoc codes to the catalogue, every command stops with
+  `user_entry_shadowed` and the fix: remove the entry and start a fresh home.
+
+Python: `macro_data.standalone.pull(code, as_of=..., write=False)` does the same
+(`docs/PUBLIC_API.md`).
+
 ## Install (development)
 
 ```
@@ -27,7 +101,7 @@ pip install -e ".[dev]"
 pytest -q
 ```
 
-## Use
+## Operator use (a shared store)
 
 Environment (never a value in the repo): `FRED_API_KEY` (free key,
 https://fred.stlouisfed.org/docs/api/api_key.html), `MACRO_DATA_ARCHIVE` (raw archive, outside any
@@ -100,9 +174,27 @@ Every choice the method does not fix is a parameter with a documented default.
 | daily degrading findings | only those absent from the `--write` runs of the last 7 days whose outcome reached ntfy (or needed not) | `daily.verdict`, `daily._history` | the build re-reads the whole archive every day |
 | weights-only corrigendum | a weights statement within 300 characters of the correction notice | `adapters/eurostat_releases.py` `NOTICE_WINDOW` | Marc's rule 2026-12-20: explicit text and no `rr` on a rate |
 | acceptance thresholds | HICP flashes from 2015-03, GDP flashes from 2016-Q2, ≤ 2 missing periods; curves ≥ 200 days in the last full year | `acceptance.py` | spec §11 |
+| ad-hoc FRED series | id `xx_fred_<code>`, area `xx`, concept `fred`, tier A, no release rule | `catalog/user.py` | area unknown; never collides with a curated id |
+| ad-hoc release time | end of the vintage day, America/Chicago | `timing` fallback | never early |
+| `pull` sources | vintage `alfred`, `ecb_rtd`; capture `ecb`, `eurostat`, `bundesbank` | `standalone.PULL_SOURCES` | keyed fetches; capture sources tier C on a first pull |
+| `pull` release hours without a store | rules only, no calendar fetched | `standalone` | documented gap (Marc, 2026-12-21) |
+| `--as-of` date only | end of that day, UTC | `cli.parse_as_of` | a date means everything known that day |
+| contract approver | `macro-data init` | `standalone.APPROVED_BY` | trace in the store's contract table |
+| user catalogue | `MACRO_DATA_USER_CATALOG` (set by the env file of `init --local`) | `catalog/user.py` | the NAS never sets it |
 
 ## Known limits
 
+- FRED serves at most 2,000 vintage dates per request: a series with more (long daily series
+  such as `DGS10` or `T10YIE`) fails with FRED's 400 (`fetch_failed`); found on real data
+  2026-12-21, fix pending (the ALFRED fetch must split the real-time window).
+- ECB RTD `Delete` rows carry their date in `VALID_TO` with an empty `VALID_FROM`; the parser
+  refuses them (`parse_error`) for the euro-area tier-A series; found on real data 2026-12-21,
+  fix pending.
+- `pull` without a store times releases by rule only: a store whose daily job captured the
+  release calendar before a release can date it later (the hour, or the day after ALFRED's
+  vintage date); releases before the daily job started date the same either way.
+- Editing a user-catalogue entry after a `--write` pull re-dates published rows: not supported,
+  start a fresh local home.
 - An exceptional release published at another time than its rule (a shutdown delay) gets the
   rule time unless the release calendar has the day.
 - All vintage files of a FRED-MD panel must be archived before its first publish: an older month

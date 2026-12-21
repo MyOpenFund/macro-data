@@ -13,66 +13,44 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 from collections.abc import Sequence
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, time
 from pathlib import Path
 
 from macro_data import RULE_VERSION, __version__
 from macro_data.adapters.base import Adapter, FetchRequest, ParseError, allowed_adapters
-from macro_data.adapters.calendars import CalendarAdapter
-from macro_data.adapters.eurostat_releases import EurostatReleasesAdapter
-from macro_data.adapters.fred import FredAdapter
-from macro_data.adapters.fredmd import FredMdAdapter
-from macro_data.adapters.gdpnow import GdpNowArchiveAdapter
-from macro_data.adapters.nowcast_cleveland import ClevelandNowcastAdapter
-from macro_data.adapters.philly import PhillyAdapter
-from macro_data.adapters.sdmx import EcbRtdAdapter, SdmxAdapter
-from macro_data.adapters.treasury import TreasuryAdapter
+from macro_data.adapters.registry import SOURCES_WITH_ADAPTER, UnknownSource
+from macro_data.adapters.registry import make_adapter as _make_adapter
 from macro_data.archive import ArchiveError, RawArchive
-from macro_data.build import Finding, build_catalog_rows
+from macro_data.build import Finding
 from macro_data.catalog import Catalog
+from macro_data.catalog.user import UserCatalogError
 from macro_data.contracts import MACRO_OBSERVATIONS, MACRO_SERIES, contracts
 from macro_data.pipeline import (
     DEGRADING,
     StepResult,
     backfill,
-    build,
-    calendar_from_archive,
+    build_source,
+    catalog_rows_equal,  # noqa: F401  (re-exported for tests)
+    catalog_table,
+    catalog_unchanged,
     exit_code,
     fetch,
     full_catalog,
     new_run_id,
     publish,
-    spf_release_dates,
+    publish_store,
     verify,
     worst,
 )
-from macro_data.timing import load_rules
 
 LANDING_ENV = "MACRO_DATA_LANDING"
 REPORTS_ENV = "MACRO_DATA_REPORTS"
 # Where `publish --write` dumps the catalogue before publishing (the store's convention:
 # never publish without a dump). Unset: no dump (a laptop or a test store).
 BACKUP_ENV = "MACRO_DATA_BACKUP_DIR"
-SOURCES_WITH_ADAPTER = (
-    "alfred",
-    "fredmd",
-    "treasury",
-    "ecb",
-    "eurostat",
-    "bundesbank",
-    "ecb_rtd",
-    "philly_rtdsm",
-    "philly_spf",
-    "bls_calendar",
-    "bea_calendar",
-    "eurostat_calendar",
-    "eurostat_releases",
-    "cleveland_nowcast",
-    "atlanta_gdpnow",
-)
-CALENDARS = {"bls_calendar": "bls", "bea_calendar": "bea", "eurostat_calendar": "eurostat"}
 
 
 class UsageError(Exception):
@@ -80,33 +58,10 @@ class UsageError(Exception):
 
 
 def make_adapter(source_code: str, catalog: Catalog, archive: RawArchive | None = None) -> Adapter:
-    if source_code == "treasury":
-        return TreasuryAdapter()
-    if source_code in ("ecb", "eurostat", "bundesbank"):
-        return SdmxAdapter(source_code)
-    if source_code == "ecb_rtd":
-        return EcbRtdAdapter()
-    if source_code == "philly_rtdsm":
-        return PhillyAdapter()
-    if source_code == "philly_spf":
-        dates = spf_release_dates(archive) if archive is not None else {}
-        return PhillyAdapter("philly_spf", release_dates=dates)
-    if source_code in CALENDARS:
-        return CalendarAdapter(CALENDARS[source_code])
-    if source_code == "eurostat_releases":
-        return EurostatReleasesAdapter()
-    if source_code == "cleveland_nowcast":
-        return ClevelandNowcastAdapter()
-    if source_code == "atlanta_gdpnow":
-        return GdpNowArchiveAdapter()
-    if source_code == "alfred":
-        freq = {
-            k: catalog.provider_series("alfred", k).frequency for k in catalog.keys_for("alfred")
-        }
-        return FredAdapter(frequency=freq)
-    if source_code == "fredmd":
-        return FredMdAdapter()
-    raise UsageError(f"no adapter for source {source_code!r} in this version")
+    try:
+        return _make_adapter(source_code, catalog, archive)
+    except UnknownSource as exc:
+        raise UsageError(str(exc)) from exc
 
 
 def _landing() -> Path:
@@ -150,7 +105,7 @@ def _check_source(source: str) -> None:
         raise UsageError(f"source {source!r} is not in MACRO_DATA_ADAPTERS ({','.join(enabled)})")
 
 
-def _report(command: str, results: Sequence[StepResult], run_id: str) -> int:
+def _report(command: str, results: Sequence[StepResult], run_id: str, stream=None) -> int:
     status = worst(results)
     doc = {
         "run_id": run_id,
@@ -162,7 +117,7 @@ def _report(command: str, results: Sequence[StepResult], run_id: str) -> int:
         "steps": [r.to_dict() for r in results],
     }
     text = json.dumps(doc, indent=2, sort_keys=True, default=str)
-    print(text)
+    print(text, file=stream or sys.stdout)
     reports = os.environ.get(REPORTS_ENV)
     if reports:
         Path(reports).mkdir(parents=True, exist_ok=True)
@@ -182,20 +137,7 @@ def _keys(args, catalog: Catalog) -> list[str]:
 def cmd_catalog_sync(args, run_id: str) -> list[StepResult]:
     archive = _archive()
     catalog = full_catalog(archive)
-    now = datetime.now(UTC)
-    redistribution = {}
-    if any(True for _ in archive.iter("alfred", kind="meta")):
-        meta_adapter = FredAdapter()
-        for _ref, r in archive.iter("alfred", kind="meta"):
-            row = meta_adapter.parse(r).to_pylist()[0]
-            redistribution[("alfred", row["provider_key"])] = row["redistribution"]
-    table = build_catalog_rows(
-        catalog,
-        valid_from=now.date(),
-        known_at=now,
-        rule_version=RULE_VERSION,
-        redistribution=redistribution,
-    )
+    table = catalog_table(archive, catalog, now=datetime.now(UTC))
     if getattr(args, "if_changed", False) and _catalog_unchanged(table):
         return [StepResult("catalog sync", counts={"unchanged": table.num_rows})]
     res = publish(
@@ -209,31 +151,12 @@ def cmd_catalog_sync(args, run_id: str) -> list[StepResult]:
     return [res]
 
 
-_CATALOG_VOLATILE = frozenset({"valid_date", "known_at"})
-
-
-def catalog_rows_equal(new_rows: list[dict], stored_rows: list[dict]) -> bool:
-    """The catalogue rows equal the store's latest sync, apart from its date and time."""
-    if not stored_rows:
-        return False
-    latest = max(r["valid_date"] for r in stored_rows)
-    cols = sorted(set(new_rows[0]) - _CATALOG_VOLATILE) if new_rows else []
-
-    def norm(rows):
-        return sorted(tuple(str(r.get(c)) for c in cols) for r in rows)
-
-    return norm(new_rows) == norm([r for r in stored_rows if r["valid_date"] == latest])
-
-
 def _catalog_unchanged(table) -> bool:
     from open_data_store.config import StoreConfig
     from open_data_store.reader import Store
 
     with Store.open(StoreConfig.from_env()) as store:
-        if not store.is_published(MACRO_SERIES.table_name):
-            return False
-        stored = store.read_asof(MACRO_SERIES.table_name, datetime.now(UTC)).to_pylist()
-    return catalog_rows_equal(table.to_pylist(), stored)
+        return catalog_unchanged(table, store)
 
 
 def cmd_fetch(args, run_id: str) -> list[StepResult]:
@@ -368,13 +291,7 @@ def cmd_backfill(args, run_id: str) -> list[StepResult]:
 def _build(args) -> StepResult:
     _check_source(args.source)
     archive = _archive()
-    catalog = full_catalog(archive)
-    adapters = {args.source: make_adapter(args.source, catalog, archive)}
-    rules = load_rules()
-    calendar = None if args.source in CALENDARS else calendar_from_archive(archive, catalog, rules)
-    return build(
-        archive, catalog, rules, adapters, source_code=args.source, release_calendar=calendar
-    )
+    return build_source(archive, full_catalog(archive), args.source)
 
 
 def cmd_build(args, run_id: str) -> list[StepResult]:
@@ -395,34 +312,18 @@ def cmd_build(args, run_id: str) -> list[StepResult]:
 
 def cmd_publish(args, run_id: str) -> list[StepResult]:
     from open_data_store.config import StoreConfig
-    from open_data_store.publisher import publish_pending
 
-    res = StepResult("publish store")
     try:
         cfg = StoreConfig.from_env()
     except RuntimeError as exc:
         raise UsageError(str(exc)) from exc
-    tables = sorted({c.table_name for c in contracts()} | {"sources_v1"})
     if not args.write:
-        res.counts = {"tables": len(tables)}
-        return [res]
+        tables = sorted({c.table_name for c in contracts()} | {"sources_v1"})
+        return [StepResult("publish store", counts={"tables": len(tables)})]
     backup_dir = os.environ.get(BACKUP_ENV)
-    if backup_dir and not getattr(args, "skip_backup", False):
-        from macro_data.backup import BackupError, dump_catalog
-
-        try:
-            dump_catalog(cfg.catalog, Path(backup_dir))
-        except BackupError as exc:  # the store convention: never publish without a dump
-            res.findings.append(Finding("backup_failed", "pg_dump", str(exc)))
-            res.worsen("error")
-            return [res]
-    rep = publish_pending(cfg, run_id=run_id, tables=tables)
-    res.counts = {"exit_code": rep.exit_code}
-    if rep.exit_code == 3:
-        res.worsen("degraded")
-    elif rep.exit_code != 0:
-        res.worsen("error")
-    return [res]
+    if getattr(args, "skip_backup", False):
+        backup_dir = None
+    return [publish_store(cfg, run_id, backup_dir=Path(backup_dir) if backup_dir else None)]
 
 
 def cmd_verify(args, run_id: str) -> list[StepResult]:
@@ -649,6 +550,109 @@ def cmd_report(args, run_id: str) -> list[StepResult]:
     return [_build(args)]
 
 
+def cmd_init(args, run_id: str) -> list[StepResult]:
+    """A local store with every macro contract approved (writes without --write: --local is
+    explicit, and nothing is ever overwritten)."""
+    from macro_data.standalone import ENV_FILE, approve_all, init_local
+
+    if not args.local:
+        raise UsageError(
+            "init needs --local DIR (a shared store's contracts are approved with "
+            "`open-data-store contracts approve`)"
+        )
+    profile = init_local(Path(args.local), approve=False)
+    res = StepResult("init", counts=approve_all(profile.store_config))
+    print(f"next: source {profile.home / ENV_FILE}", file=sys.stderr)
+    return [res]
+
+
+_DATE_ONLY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def parse_as_of(text: str) -> datetime:
+    """An ISO date (the end of that day, UTC) or an ISO datetime with its zone."""
+    text = text.strip()
+    try:
+        if _DATE_ONLY.match(text):
+            return datetime.combine(date.fromisoformat(text), time(23, 59, 59, 999999), UTC)
+        t = datetime.fromisoformat(text)
+    except ValueError as exc:
+        raise UsageError(f"--as-of {text!r}: not an ISO date or datetime") from exc
+    if t.tzinfo is None or t.utcoffset() is None:
+        raise UsageError(f"--as-of {text!r}: give a zone (e.g. Z or +01:00) or a date only")
+    return t.astimezone(UTC)
+
+
+def _cell(v) -> str:
+    if v is None:
+        return ""
+    if isinstance(v, datetime):
+        u = v.astimezone(UTC)
+        return (
+            u.strftime("%Y-%m-%dT%H:%M:%S")
+            + (f".{u.microsecond:06d}" if u.microsecond else "")
+            + "Z"
+        )
+    if isinstance(v, date):
+        return v.isoformat()
+    return str(v)
+
+
+def write_rows(table, out: Path | None) -> None:
+    """CSV to stdout or to ``out`` (``.csv``); Parquet for a ``.parquet`` file."""
+    import csv
+
+    if out is not None and out.suffix.lower() == ".parquet":
+        import pyarrow.parquet as pq
+
+        pq.write_table(table, out)
+        return
+    if out is not None and out.suffix.lower() != ".csv":
+        raise UsageError(f"--out {out}: use a .csv or .parquet file")
+    f = out.open("w", newline="", encoding="utf-8") if out is not None else sys.stdout
+    try:
+        w = csv.writer(f, lineterminator="\n")
+        w.writerow(table.column_names)
+        for row in table.to_pylist():
+            w.writerow([_cell(row[c]) for c in table.column_names])
+    finally:
+        if out is not None:
+            f.close()
+
+
+def cmd_pull(args, run_id: str) -> int:
+    """One series end to end (standalone); rows on stdout or --out, the report on stderr."""
+    from macro_data import standalone
+    from macro_data.adapters.base import MissingKeyError
+    from macro_data.http import HttpError
+
+    out = Path(args.out) if args.out else None
+    if out is not None and out.suffix.lower() not in (".csv", ".parquet"):
+        raise UsageError(f"--out {out}: use a .csv or .parquet file")
+    view, vintages = "asof", None
+    if args.first_release:
+        view = "first_release"
+    elif args.vintages:
+        try:
+            vintages = tuple(date.fromisoformat(d) for d in args.vintages)
+        except ValueError as exc:
+            raise UsageError(f"--vintages: {exc}") from exc
+        view = "vintages"
+    try:
+        res = standalone.pull(
+            args.code,
+            as_of=parse_as_of(args.as_of) if args.as_of else None,
+            view=view,
+            vintages=vintages,
+            allow_tier_c=args.allow_tier_c,
+            write=args.write,
+        )
+    except (ValueError, KeyError, HttpError, MissingKeyError) as exc:
+        raise UsageError(str(exc)) from exc
+    write_rows(res.table, out)
+    return _report("pull", res.steps, run_id, stream=sys.stderr)
+
+
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="macro-data", description=__doc__.splitlines()[0])
     p.add_argument("--version", action="version", version=__version__)
@@ -677,6 +681,21 @@ def parser() -> argparse.ArgumentParser:
             sp.add_argument("--kind", choices=("observations", "meta", "release_dates"))
         sp.set_defaults(func=func, name=name)
 
+    pl = sub.add_parser("pull", help="one series end to end (no store unless --write)")
+    pl.add_argument("code", help="a series_id, or any FRED code")
+    pl.add_argument("--as-of", help="ISO date (end of that day, UTC) or ISO datetime with zone")
+    views = pl.add_mutually_exclusive_group()
+    views.add_argument("--first-release", action="store_true", help="first published values")
+    views.add_argument("--vintages", nargs=2, metavar=("START", "END"), help="vintage matrix")
+    pl.add_argument("--allow-tier-c", action="store_true", help="latest-only values, labelled")
+    pl.add_argument("--out", help="write rows to a .csv or .parquet file instead of stdout")
+    pl.add_argument("--write", action="store_true", help="keep it in the configured store")
+    pl.set_defaults(func=cmd_pull, name="pull")
+
+    ini = sub.add_parser("init", help="create a local store with the macro contracts approved")
+    ini.add_argument("--local", metavar="DIR", help="local home directory (created if absent)")
+    ini.set_defaults(func=cmd_init, name="init")
+
     acc = sub.add_parser("acceptance", help="spec acceptance checks on the store")
     acc.set_defaults(func=cmd_acceptance, name="acceptance")
 
@@ -701,10 +720,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     run_id = new_run_id()
     try:
         results = args.func(args, run_id)
+        if isinstance(results, int):  # pull printed its own rows and report
+            return results
     except UsageError as exc:  # refused before any work: 1, as market-data; argparse keeps 2
         print(f"macro-data: {exc}", file=sys.stderr)
         return 1
-    except (ArchiveError, ParseError) as exc:
+    except (ArchiveError, ParseError, UserCatalogError) as exc:
         print(f"macro-data: error: {exc}", file=sys.stderr)
         return 1
     return _report(args.name, results, run_id)
