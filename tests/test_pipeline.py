@@ -293,3 +293,16 @@ def test_make_adapter_unknown_source():
 
     with pytest.raises(UnknownSource):
         make_adapter("nope", CAT)
+
+
+@pytest.mark.parametrize(
+    "source,rate",
+    [("alfred", None), ("ecb", 30), ("eurostat", 10), ("bundesbank", 20), ("ecb_rtd", 10)],
+)
+def test_make_adapter_transport_rate(source, rate):
+    from macro_data.adapters import fred
+    from macro_data.adapters.registry import make_adapter
+
+    a = make_adapter(source, CAT, transport=httpx.MockTransport(lambda r: httpx.Response(200)))
+    expected = fred.RATE_PER_MIN if rate is None else rate
+    assert a._client.interval == pytest.approx(60.0 / expected)

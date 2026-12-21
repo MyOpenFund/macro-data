@@ -549,6 +549,22 @@ def cmd_report(args, run_id: str) -> list[StepResult]:
     return [_build(args)]
 
 
+def cmd_init(args, run_id: str) -> list[StepResult]:
+    """A local store with every macro contract approved (writes without --write: --local is
+    explicit, and nothing is ever overwritten)."""
+    from macro_data.standalone import ENV_FILE, approve_all, init_local
+
+    if not args.local:
+        raise UsageError(
+            "init needs --local DIR (a shared store's contracts are approved with "
+            "`open-data-store contracts approve`)"
+        )
+    profile = init_local(Path(args.local), approve=False)
+    res = StepResult("init", counts=approve_all(profile.store_config))
+    print(f"next: source {profile.home / ENV_FILE}", file=sys.stderr)
+    return [res]
+
+
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="macro-data", description=__doc__.splitlines()[0])
     p.add_argument("--version", action="version", version=__version__)
@@ -576,6 +592,10 @@ def parser() -> argparse.ArgumentParser:
         if name == "fetch":
             sp.add_argument("--kind", choices=("observations", "meta", "release_dates"))
         sp.set_defaults(func=func, name=name)
+
+    ini = sub.add_parser("init", help="create a local store with the macro contracts approved")
+    ini.add_argument("--local", metavar="DIR", help="local home directory (created if absent)")
+    ini.set_defaults(func=cmd_init, name="init")
 
     acc = sub.add_parser("acceptance", help="spec acceptance checks on the store")
     acc.set_defaults(func=cmd_acceptance, name="acceptance")
