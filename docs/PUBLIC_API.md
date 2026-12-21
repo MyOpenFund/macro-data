@@ -72,11 +72,16 @@ Rules:
   capture: tier C on a first pull, finding `capture_source_tier_c`). Other segments are skipped
   with `segment_skipped` / `first_release_source_skipped`; an entry with none served raises
   `ValueError`.
-- **Release hours without a store:** no calendar is fetched; times come from the release rules.
-  A store holding the BLS/BEA/Eurostat calendars can give another hour on an exceptional day.
-- Errors: `UnknownSeries`, `ValueError` (arguments, sources, a busy store), `HttpError` (with the
-  provider's `detail`, key scrubbed), `MissingKeyError` (no `FRED_API_KEY`). A failed fetch or
-  build is not raised: `status` is `error` and `table` is empty.
+- **Release times without a store:** no calendar is fetched; times come from the release rules
+  and each vintage keeps ALFRED's vintage day (finding `no_release_calendar`). A store holding the
+  BLS/BEA/Eurostat calendars can date a release later: the hour on an exceptional day, or the
+  day when the calendar places the release after ALFRED's vintage day. The live and store modes
+  of a consumer can therefore differ; the no-store time is never later than the store's.
+- Errors: a failed fetch, build or publish is not raised (`status` is `error`, `table` has the
+  read helper's columns and no row). Raised before any store work: `ValueError` (arguments,
+  unsupported entry, busy store), `UnknownSeries`, `UserCatalogError`; while resolving a code
+  that is not in the catalogue (its FRED metadata is fetched): `HttpError` (`detail` keeps
+  FRED's message, key scrubbed), `MissingKeyError` (no `FRED_API_KEY`), `ParseError`.
 - `transport` (an `httpx` transport) serves every request: tests, or a caller with its own HTTP
   stack. The FRED key always comes from `FRED_API_KEY`.
 

@@ -263,6 +263,15 @@ def _served(entry: CatalogEntry) -> tuple[list, list[Finding]]:
     return served, skipped
 
 
+def _empty(view: str) -> pa.Table:
+    """The read helper's columns with no row (a failed run)."""
+    from macro_data import read
+
+    if view == "vintages":
+        return pa.table({"period": pa.array([], pa.string())})
+    return read._table([])
+
+
 def _read(store, entry, view, as_of, vintages, allow_tier_c) -> tuple[pa.Table, StepResult]:
     from macro_data import read
 
@@ -341,6 +350,7 @@ def _run(
     transport: httpx.BaseTransport | None,
     skipped: list[Finding],
     user_paths: list[Path],
+    no_calendar: bool = False,
 ) -> tuple[pa.Table, list[StepResult]]:
     from open_data_store.sources import published_sources
 
@@ -365,7 +375,7 @@ def _run(
     resolved = StepResult("resolve", counts={"segments": len(entry.segments)})
     resolved.findings.extend(skipped)
     steps = [resolved]
-    empty = pa.table({})
+    empty = _empty(view)
     base = full_catalog(archive, user_paths=user_paths)
     catalog = base if entry.series_id in base.entries else Catalog([*base.entries.values(), entry])
     served, _ = _served(entry)
@@ -393,7 +403,9 @@ def _run(
         if step.status == "error":
             return empty, steps
         for name, t in step.tables.items():
-            tables[by_name[name]] = t
+            c = by_name[name]
+            # one table per contract across sources: publish splits batches by source_code
+            tables[c] = pa.concat_tables([tables[c], t]) if c in tables else t
         step.tables = {}
     cfg = profile.store_config
     with _open_store(cfg) as store:
@@ -412,6 +424,16 @@ def _run(
     with _open_store(cfg) as store:
         table, read_step = _read(store, entry, view, as_of, vintages, allow_tier_c)
         read_step.findings.extend(_capture_findings(store, served))
+    if no_calendar and entry.release_id is not None:
+        read_step.findings.append(
+            Finding(
+                "no_release_calendar",
+                entry.series_id,
+                f"no {entry.release_id} calendar in this store: release times come from the "
+                "rules; a store holding the calendar can date a release later (the hour, or the "
+                "day when the calendar places it after the vintage day)",
+            )
+        )
     steps.append(read_step)
     return table, steps
 
@@ -434,21 +456,32 @@ def pull(
     is read for resolution, never written). ``write=True``: ``profile`` or
     ``LocalProfile.from_env()``; an ad-hoc FRED code is appended to its user catalogue.
     ``transport`` serves every HTTP request (tests, or a caller with its own HTTP stack).
+
+    A failed fetch, build or publish is not raised: ``status`` is ``error`` and ``table`` has the
+    read helper's columns and no row. Raised before any store work: ``ValueError`` (arguments,
+    an unsupported entry, a busy store), ``UnknownSeries`` (not a catalogue nor a FRED series),
+    ``UserCatalogError`` (a malformed or shadowed user catalogue); and, while resolving a code
+    that is not in the catalogue (its FRED metadata is fetched), ``HttpError`` (``detail`` keeps
+    FRED's message, key scrubbed), ``MissingKeyError`` (no ``FRED_API_KEY``), ``ParseError``.
     """
-    from macro_data.catalog.user import append_user, load_user
+    from macro_data.catalog.user import append_user
     from macro_data.pipeline import full_catalog, worst
 
     if view not in VIEWS:
         raise ValueError(f"view must be one of {VIEWS}, got {view!r}")
     if view == "vintages" and vintages is None:
         raise ValueError("view='vintages' needs vintages=(start, end)")
-    if as_of is not None and (as_of.tzinfo is None or as_of.utcoffset() is None):
+    if as_of is not None and (
+        not isinstance(as_of, datetime) or as_of.tzinfo is None or as_of.utcoffset() is None
+    ):
         raise ValueError("as_of must be timezone-aware")
     if write:
         profile = profile or LocalProfile.from_env()
         user_paths = [profile.user_catalog] if profile.user_catalog else []
         backup = os.environ.get("MACRO_DATA_BACKUP_DIR")
-        backup_dir = Path(backup) if backup else None
+        # the dump convention is for a Postgres catalogue; a local file catalogue has none
+        postgres = profile.store_config.catalog.startswith("postgres:")
+        backup_dir = Path(backup) if backup and postgres else None
     else:
         env = os.environ.get(USER_CATALOG_ENV)
         user_paths = [Path(env)] if env else []
@@ -481,11 +514,10 @@ def pull(
                 added=datetime.now(UTC).date(),
                 fred_title=(meta or {}).get("title") or entry.title,
             )
-            assert any(e.series_id == entry.series_id for e in load_user(profile.user_catalog))
     else:
         with tempfile.TemporaryDirectory(prefix="macro-data-pull-") as tmp:
             temp = init_local(Path(tmp))
-            table, steps = _run(entry, meta_result, temp, backup_dir=None, **kw)
+            table, steps = _run(entry, meta_result, temp, backup_dir=None, no_calendar=True, **kw)
         status = worst(steps)
     return PullResult(
         table=table, series_id=entry.series_id, entry=entry, steps=steps, status=status

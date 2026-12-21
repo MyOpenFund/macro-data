@@ -78,9 +78,11 @@ What to know:
   point-in-time); repeat `pull --write` into a local store and values seen in later captures are
   tier B. Curves from Treasury, calendars, nowcasts and Philadelphia Fed files need the operator
   commands.
-- **Release hours without a store:** `pull` fetches no release calendar, so times come from
-  `calendar/rules.toml` (the day itself comes from ALFRED). On a rare day a publisher releases at
-  an unusual hour, a store holding the calendars can give a different `known_at`.
+- **Release times without a store:** `pull` fetches no release calendar, so times come from
+  `calendar/rules.toml` and the day from ALFRED's vintage date (finding `no_release_calendar`).
+  A store holding the calendars can date a release later: the hour on a day a publisher
+  releases at an unusual time, or the day when the calendar places the release after ALFRED's
+  vintage date.
 - A local store admits one process at a time (DuckDB file catalogue).
 - If a later release adds one of your ad-hoc codes to the catalogue, every command stops with
   `user_entry_shadowed` and the fix: remove the entry and start a fresh home.
@@ -184,8 +186,9 @@ Every choice the method does not fix is a parameter with a documented default.
 - ECB RTD `Delete` rows carry their date in `VALID_TO` with an empty `VALID_FROM`; the parser
   refuses them (`parse_error`) for the euro-area tier-A series; found on real data 2026-12-21,
   fix pending.
-- `pull` without a store times releases by rule only (no calendar fetched): on a rare day a
-  publisher releases at an unusual hour, the hour can differ from a store holding the calendars.
+- `pull` without a store times releases by rule only (no calendar fetched): a store holding the
+  calendars can date a release later (the hour, or the day when the calendar places it after
+  ALFRED's vintage date).
 - Editing a user-catalogue entry after a `--write` pull re-dates published rows: not supported,
   start a fresh local home.
 - An exceptional release published at another time than its rule (a shutdown delay) gets the

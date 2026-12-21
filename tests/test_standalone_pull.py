@@ -129,7 +129,7 @@ def _snapshot(*dirs: Path) -> dict:
     return out
 
 
-def test_pull_no_store_writes_nothing_outside_tmp(tmp_path, monkeypatch):
+def test_pull_no_store_writes_nothing_outside_tmp(tmp_path, monkeypatch, private_tmp):
     sentinel = tmp_path / "sentinel"
     for n in ("root", "archive", "home", "cwd"):
         (sentinel / n).mkdir(parents=True)
@@ -149,7 +149,7 @@ def test_pull_no_store_writes_nothing_outside_tmp(tmp_path, monkeypatch):
     assert set(os.listdir(tempfile.gettempdir())) - tmp_before == set()
 
 
-def test_pull_network_failure_cleans_up():
+def test_pull_network_failure_cleans_up(private_tmp):
     tmp_before = set(os.listdir(tempfile.gettempdir()))
     res = pull("CPILFESL", transport=router(fail_observations=True))
     assert res.status == "error" and "fetch_failed" in codes(res)
@@ -272,3 +272,82 @@ def test_pull_no_key_anywhere(tmp_path, monkeypatch):
         for f in files:
             assert b"sekret-key-123" not in (Path(root) / f).read_bytes(), f
     assert "sekret-key-123" not in json.dumps([s.to_dict() for s in res.steps], default=str)
+
+
+@pytest.fixture
+def private_tmp(tmp_path, monkeypatch):
+    d = tmp_path / "systmp"
+    d.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(d))
+    return d
+
+
+def test_pull_two_sources_publishes_both(private_tmp):
+    res = pull("ea_hicp_yoy", as_of=utc(2026, 11, 1), transport=router())
+    assert res.status != "error", [s.to_dict() for s in res.steps]
+    rows = res.table.to_pylist()
+    assert rows and {r["source_code"] for r in rows} == {"ecb_rtd"}
+    assert all(r["known_at"] <= utc(2026, 11, 1) for r in rows)
+    publish = [s for s in res.steps if s.step == "publish"][0]
+    built = sum(s.counts.get("observations", 0) for s in res.steps if s.step.startswith("build"))
+    assert sum(v for k, v in publish.counts.items() if "macro_observations" in k) == built
+
+
+def test_pull_no_store_flags_missing_calendar(private_tmp):
+    res = pull("CPILFESL", transport=router())
+    assert "no_release_calendar" in codes(res) and res.status == "ok"
+    assert "no_release_calendar" not in codes(pull("T10YIE", transport=router()))
+
+
+def test_pull_error_table_has_read_columns(private_tmp):
+    res = pull("CPILFESL", transport=router(fail_observations=True))
+    assert res.status == "error"
+    assert {"period", "value", "known_at"} <= set(res.table.column_names)
+    vm = pull(
+        "CPILFESL",
+        view="vintages",
+        vintages=(date(2008, 1, 1), date(2009, 1, 1)),
+        transport=router(fail_observations=True),
+    )
+    assert vm.table.column_names == ["period"]
+
+
+def test_pull_write_backup_dir_with_file_catalogue(tmp_path, monkeypatch, private_tmp):
+    monkeypatch.setenv("MACRO_DATA_BACKUP_DIR", str(tmp_path / "dumps"))
+    p = init_local(tmp_path / "home")
+    res = pull("T10YIE", profile=p, write=True, transport=router())
+    assert res.status == "ok", [s.to_dict() for s in res.steps]
+    assert not (tmp_path / "dumps").exists()
+
+
+def test_pull_date_as_of_refused(private_tmp):
+    with pytest.raises(ValueError, match="as_of"):
+        pull("CPILFESL", as_of=date(2020, 1, 1), transport=router())
+    with pytest.raises(ValueError, match="as_of"):
+        pull("CPILFESL", as_of=datetime(2020, 1, 1), transport=router())
+
+
+def test_pull_build_exception_removes_temp_dir(private_tmp, monkeypatch):
+    import macro_data.pipeline as pipeline
+
+    def boom(*a, **k):
+        raise RuntimeError("forced")
+
+    monkeypatch.setattr(pipeline, "build_source", boom)
+    with pytest.raises(RuntimeError, match="forced"):
+        pull("CPILFESL", transport=router())
+    assert list(private_tmp.iterdir()) == []
+
+
+def test_pull_no_store_reads_user_catalog_never_writes(tmp_path, monkeypatch, private_tmp):
+    from macro_data.catalog.user import append_user
+    from macro_data.standalone import resolve
+
+    e = resolve("T10YIE", transport=router())
+    path = tmp_path / "u.toml"
+    append_user(path, e, added=date(2026, 12, 21), fred_title=e.title)
+    before = path.read_bytes()
+    monkeypatch.setenv("MACRO_DATA_USER_CATALOG", str(path))
+    res = pull("T5YIE", transport=router())
+    assert res.status == "ok" and path.read_bytes() == before
+    assert pull("xx_fred_t10yie", transport=router()).table.num_rows > 0
