@@ -5,7 +5,12 @@ Kinds:
   (``realtime_start=1776-07-04``, ``realtime_end=9999-12-31``, ``output_type=1``): one row per value
   version with its real-time period; ``realtime_start`` becomes ``vintage_day``. Pages of
   ``PAGE_LIMIT`` rows; each page is one archived result carrying ``fetch_group``, ``page`` and
-  ``pages`` so the build only uses complete fetches.
+  ``pages`` so the build only uses complete fetches. FRED answers at most
+  ``MAX_VINTAGES_PER_REQUEST`` vintage dates per request: each fetch first reads
+  ``fred/series/vintagedates`` (archived, kind ``vintagedates``), then requests real-time windows of
+  at most that many vintage dates; window *k* ends the day before window *k+1*'s first vintage
+  date, so a value alive at a boundary keeps its true ``realtime_end``. Every page carries
+  ``window``, ``windows`` and ``window_start``; the build stitches versions cut by a window.
 - ``meta``: ``fred/series``; a series whose notes contain the word "Copyright" (case-sensitive) is
   ``restricted`` (third-party copyright, personal use only).
 - ``release_dates``: ``fred/release/dates`` (dates only; times come from rules or calendars).
@@ -19,7 +24,7 @@ import json
 import os
 import re
 from collections.abc import Iterator
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 
 import pyarrow as pa
 
@@ -34,12 +39,26 @@ from macro_data.adapters.base import (
 from macro_data.archive import FetchResult
 from macro_data.http import RateLimitedClient, client
 
-__all__ = ["BASE_URL", "FredAdapter", "KEY_ENV", "RATE_PER_MIN"]
+__all__ = [
+    "BASE_URL",
+    "FredAdapter",
+    "KEY_ENV",
+    "MAX_VINTAGES_PER_REQUEST",
+    "VINTAGES_PER_WINDOW",
+    "RATE_PER_MIN",
+    "vintage_windows",
+]
 
 KEY_ENV = "FRED_API_KEY"
 BASE_URL = "https://api.stlouisfed.org/fred"
 RATE_PER_MIN = int(os.environ.get("MACRO_DATA_FRED_RATE_PER_MIN", "60"))
 PAGE_LIMIT = 100_000
+# FRED's maximum vintage dates per observations request (stated in its 400 answer, 2026-12-21)
+MAX_VINTAGES_PER_REQUEST = 2000
+# Windows hold fewer: FRED counted 2,001 vintage dates in a window its own vintagedates list
+# sized at 2,000 (DGS10, live 2026-12-21)
+VINTAGES_PER_WINDOW = 1900
+VINTAGEDATES_LIMIT = 10_000
 REALTIME_START = "1776-07-04"
 REALTIME_END = "9999-12-31"
 _OPEN_END = date(9999, 12, 31)
@@ -58,6 +77,17 @@ def _period_label(day: date, frequency: str) -> str:
     if frequency == "S":
         return f"{day.year}S{1 if day.month <= 6 else 2}"
     return day.isoformat()
+
+
+def vintage_windows(dates: list[date], max_per: int) -> list[tuple[str, str]]:
+    """Real-time windows of at most ``max_per`` vintage dates: window k runs from its first
+    vintage date (the first window from ``REALTIME_START``) to the day before window k+1's
+    first one; the last window is open-ended."""
+    dates = sorted(set(dates))
+    starts = [dates[i] for i in range(max_per, len(dates), max_per)]
+    bounds = [REALTIME_START, *(d.isoformat() for d in starts)]
+    ends = [(d - timedelta(days=1)).isoformat() for d in starts] + [REALTIME_END]
+    return list(zip(bounds, ends, strict=True))
 
 
 def _json(result: FetchResult) -> dict:
@@ -132,14 +162,50 @@ class FredAdapter:
             else:
                 raise ValueError(f"unknown FRED kind {request.kind!r}")
 
+    def _vintage_dates(self, key: str, group: str) -> tuple[list[FetchResult], list[date]]:
+        results, dates, offset, count = [], [], 0, None
+        while count is None or offset < count:
+            params = {"series_id": key, "limit": str(VINTAGEDATES_LIMIT), "offset": str(offset)}
+            r = self._get("series/vintagedates", key, "vintagedates", params)
+            doc = _json(r)
+            count, got = doc.get("count"), doc.get("vintage_dates")
+            if not isinstance(count, int) or not isinstance(got, list):
+                raise ParseError(f"{key}: vintagedates answer without count/vintage_dates")
+            dates += [_day(d, f"{key}.vintage_dates") for d in got]
+            results.append(
+                FetchResult(
+                    source_code=r.source_code,
+                    request_key=r.request_key,
+                    kind=r.kind,
+                    payload=r.payload,
+                    content_type=r.content_type,
+                    fetched_at=r.fetched_at,
+                    status="ok",
+                    request={**r.request, "fetch_group": group},
+                )
+            )
+            if not got:
+                break
+            offset += len(got)
+        return results, dates
+
     def _observations(self, key: str) -> Iterator[FetchResult]:
         group = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
+        vd_results, dates = self._vintage_dates(key, group)
+        yield from vd_results
+        windows = vintage_windows(dates, VINTAGES_PER_WINDOW)
+        for w, (start, end) in enumerate(windows):
+            yield from self._window(key, group, w, len(windows), start, end)
+
+    def _window(
+        self, key: str, group: str, window: int, windows: int, start: str, end: str
+    ) -> Iterator[FetchResult]:
         offset, page, pages = 0, 0, 1
         while page < pages:
             params = {
                 "series_id": key,
-                "realtime_start": REALTIME_START,
-                "realtime_end": REALTIME_END,
+                "realtime_start": start,
+                "realtime_end": end,
                 "output_type": "1",
                 "limit": str(PAGE_LIMIT),
                 "offset": str(offset),
@@ -150,7 +216,14 @@ class FredAdapter:
             if not isinstance(count, int):
                 raise ParseError(f"{key}: observations answer has no integer count")
             pages = max(1, -(-count // PAGE_LIMIT))
-            extra = {"fetch_group": group, "page": str(page), "pages": str(pages)}
+            extra = {
+                "fetch_group": group,
+                "page": str(page),
+                "pages": str(pages),
+                "window": str(window),
+                "windows": str(windows),
+                "window_start": start,
+            }
             yield FetchResult(
                 source_code=r.source_code,
                 request_key=r.request_key,
@@ -165,6 +238,12 @@ class FredAdapter:
             offset += PAGE_LIMIT
 
     def parse(self, result: FetchResult) -> pa.Table:
+        if result.kind == "vintagedates":
+            doc = _json(result)
+            if not isinstance(doc.get("vintage_dates"), list):
+                raise ParseError(f"{result.request_key}: no 'vintage_dates' list")
+            days = [_day(d, "vintage_dates") for d in doc["vintage_dates"]]
+            return pa.table({"vintage_day": pa.array(days, pa.date32())})
         if result.kind == "observations":
             return self._parse_observations(result)
         if result.kind == "meta":

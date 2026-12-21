@@ -40,7 +40,7 @@ from zoneinfo import ZoneInfo
 import pyarrow as pa
 from open_data_store.contracts.rules import conform
 
-from macro_data.adapters.base import Adapter, ParseError
+from macro_data.adapters.base import RAW_OBS_SCHEMA, Adapter, ParseError
 from macro_data.archive import FetchResult, RawArchive
 from macro_data.catalog import Catalog, CatalogEntry
 from macro_data.contracts import MACRO_OBSERVATIONS, MACRO_SERIES
@@ -153,16 +153,65 @@ def _groups(archive: RawArchive, source_code: str) -> list[tuple[str, list[Fetch
         groups[(r.request_key, gid)].append((ref, r))
     out = []
     for (_key, _gid), pages in groups.items():
-        pages.sort(key=lambda p: (int(p[1].request.get("page", "0")), p[0]))
+        pages.sort(
+            key=lambda p: (
+                int(p[1].request.get("window", "0")),
+                int(p[1].request.get("page", "0")),
+                p[0],
+            )
+        )
         out.append((pages[0][0], [p[1] for p in pages], pages))
     out.sort(key=lambda g: (g[2][0][1].fetched_at, g[0]))
     return [(fid, rs) for fid, rs, _ in out]
 
 
+def _window_start(page: FetchResult) -> date | None:
+    if int(page.request.get("window", "0")) == 0:
+        return None
+    return date.fromisoformat(page.request["window_start"])
+
+
+def stitch_windows(parts: list[tuple[date | None, pa.Table]]) -> pa.Table:
+    """One ALFRED fetch served in real-time windows, as one request would have served it: a row
+    starting at the start of window k > 0, for a period whose row in the earlier windows ends
+    the day before with the same value and status, is that row cut by the window: the two
+    merge. A different value at that day is a real revision and stays. (Rows are identical
+    without this; the merge keeps a moved window boundary from looking like a new vintage.)"""
+    kept: list[dict] = []
+    open_rows: dict[tuple[str, str], dict] = {}
+    for start, table in parts:
+        for r in table.to_pylist():
+            k = (r["provider_key"], r["period"])
+            prev = open_rows.get(k)
+            if (
+                start is not None
+                and r["vintage_day"] == start
+                and prev is not None
+                and prev["vintage_end"] == start - timedelta(days=1)
+                and (prev["value"], prev["status"]) == (r["value"], r["status"])
+            ):
+                prev["vintage_end"] = r["vintage_end"]
+                continue
+            kept.append(r)
+            if prev is None or r["vintage_day"] >= prev["vintage_day"]:
+                open_rows[k] = r
+    schema = parts[0][1].schema if parts else RAW_OBS_SCHEMA
+    return pa.Table.from_pylist(kept, schema=schema)
+
+
 def _complete(pages: list[FetchResult]) -> bool:
-    expected = int(pages[0].request.get("pages", "1"))
-    seen = {int(p.request.get("page", "0")) for p in pages}
-    return seen == set(range(expected))
+    """Every page of every real-time window (one window for fetches archived before windows)."""
+    windows = int(pages[0].request.get("windows", "1"))
+    by_window: dict[int, list[FetchResult]] = defaultdict(list)
+    for p in pages:
+        by_window[int(p.request.get("window", "0"))].append(p)
+    if set(by_window) != set(range(windows)):
+        return False
+    for ps in by_window.values():
+        expected = int(ps[0].request.get("pages", "1"))
+        if {int(p.request.get("page", "0")) for p in ps} != set(range(expected)):
+            return False
+    return True
 
 
 def _time_of(
@@ -442,7 +491,10 @@ def build_observations(
             attempts.append((fid, pages, None, "incomplete_fetch"))
             continue
         try:
-            table = pa.concat_tables([adapter.parse(p) for p in pages])
+            if source_code == "alfred" and int(pages[0].request.get("windows", "1")) > 1:
+                table = stitch_windows([(_window_start(p), adapter.parse(p)) for p in pages])
+            else:
+                table = pa.concat_tables([adapter.parse(p) for p in pages])
             flags = getattr(adapter, "parse_flags", None)
             for p in pages if flags else ():
                 for f in flags(p).to_pylist():

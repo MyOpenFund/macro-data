@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- ALFRED series with more than 2,000 vintage dates (long daily series such as `DGS10`) are
+  fetched in real-time windows; ECB RTD `Delete` rows are dated by `VALID_TO`, and one reloaded
+  the same day is no withdrawal. Both found on live data.
 - Standalone use: `macro-data init --local DIR` (a local store with every macro contract
   approved), `macro-data pull CODE` (one series end to end, any FRED code, with or without a
   store) and the public module `macro_data.standalone`; ad-hoc FRED series in a user catalogue

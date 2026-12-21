@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
+from fred_mock import is_vintagedates, vintagedates
 from open_data_store.reader import Store
 
 from macro_data import read
@@ -29,6 +30,8 @@ def router(seen=None, *, eurostat=EUROSTAT, fail_observations=False):
         if seen is not None:
             seen.append(str(req.url))
         path = req.url.path
+        if is_vintagedates(req):
+            return vintagedates(OBS)
         if path.endswith("/series/observations"):
             if fail_observations:
                 raise httpx.ConnectError("down", request=req)

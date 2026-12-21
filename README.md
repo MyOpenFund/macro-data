@@ -72,8 +72,6 @@ What to know:
   early, so `--as-of D` does not yet see a vintage dated D. A catalogue series (`UNRATE` is
   `us_unemployment_rate`) keeps its exact release rule (08:30 New York for BLS data). Editing an
   entry after a `--write` pull re-dates published rows: not supported, start a fresh home.
-- Long daily FRED series (more than 2,000 vintage dates, e.g. `DGS10`, `T10YIE`) fail for now
-  with FRED's 400: see Known limits.
 - **Served sources:** ALFRED and the ECB Real-Time Database keep every vintage (tier A: a single
   pull is point-in-time). ECB, Eurostat and Bundesbank series serve today's values only: a first
   pull is tier C, refused unless `--allow-tier-c` (then today's values, labelled, not
@@ -146,6 +144,8 @@ Every choice the method does not fix is a parameter with a documented default.
 | FRED requests per minute | 60 | `MACRO_DATA_FRED_RATE_PER_MIN` | FRED documents no limit: conservative |
 | FRED-MD requests per minute | 20 | `adapters/fredmd.py` `RATE_PER_MIN` | static files |
 | HTTP attempts / backoff | 5 / 2 s doubling, max 120 s, `Retry-After` honoured | `http.py` | 429 and 5xx only |
+| ALFRED vintages per request | FRED's maximum 2,000; windows of 1,900 | `adapters/fred.py` `MAX_VINTAGES_PER_REQUEST`, `VINTAGES_PER_WINDOW` | FRED's count can exceed its own vintage-date list |
+| ECB RTD deletions | a `Delete` is dated by `VALID_TO`; one reloaded later the same day is no withdrawal | `adapters/sdmx.py` `EcbRtdAdapter` | live answers, 2026-12-21 |
 | ALFRED vs calendar tolerance | 1 business day | `build_observations(tolerance_bdays=)` | spec §6.4 |
 | calendar match window | 10 days | `build_observations(match_window_days=)` | nearest release of the series |
 | release-time rules | `calendar/rules.toml` | `load_rules(path)` | each row with its source and `effective_from` |
@@ -184,12 +184,6 @@ Every choice the method does not fix is a parameter with a documented default.
 
 ## Known limits
 
-- FRED serves at most 2,000 vintage dates per request: a series with more (long daily series
-  such as `DGS10` or `T10YIE`) fails with FRED's 400 (`fetch_failed`); found on real data
-  2026-12-21, fix pending (the ALFRED fetch must split the real-time window).
-- ECB RTD `Delete` rows carry their date in `VALID_TO` with an empty `VALID_FROM`; the parser
-  refuses them (`parse_error`) for the euro-area tier-A series; found on real data 2026-12-21,
-  fix pending.
 - `pull` without a store times releases by rule only: a store whose daily job captured the
   release calendar before a release can date it later (the hour, or the day after ALFRED's
   vintage date); releases before the daily job started date the same either way.
