@@ -13,7 +13,9 @@ label come from ``TIME_PERIOD`` itself (``2026-11`` monthly, ``2026-Q3`` quarter
 daily...). A missing value (empty, ``NaN``) is absent. These services keep no vintages: every
 fetch is a tier-B capture. ``EcbRtdAdapter`` reads the ECB Real-Time Database with
 ``includeHistory=true``: each vintage is a set of changed rows with its ``VALID_FROM`` (Economic
-Bulletin vintage date) and ``ACTION`` (``Replace`` or ``Delete``).
+Bulletin vintage date) and ``ACTION`` (``Replace`` or ``Delete``). A ``Delete`` with an empty
+``VALID_FROM`` is dated by its ``VALID_TO`` (the deletion time; read from live answers, no ECB
+document found); any other row without ``VALID_FROM`` is a ``ParseError``.
 """
 
 from __future__ import annotations
@@ -223,8 +225,12 @@ class EcbRtdAdapter:
         out = []
         for r in rows:
             action = (r.get("ACTION") or "").strip()
+            stamp = r["VALID_FROM"]
+            if not stamp and action == "Delete" and (r.get("VALID_TO") or "").strip():
+                # a deletion carries its date in VALID_TO (live answers, 2026-12-21)
+                stamp = r["VALID_TO"].strip()
             try:
-                vday = datetime.fromisoformat(r["VALID_FROM"].replace("Z", "+00:00")).date()
+                vday = datetime.fromisoformat(stamp.replace("Z", "+00:00")).date()
             except ValueError as exc:
                 raise ParseError(f"{result.request_key}: VALID_FROM {r['VALID_FROM']!r}") from exc
             if action == "Delete":
@@ -242,7 +248,7 @@ class EcbRtdAdapter:
                     value,
                     status=status,
                     vintage_day=vday,
-                    vintage_label=r["VALID_FROM"],
+                    vintage_label=stamp,
                 )
             )
         if not out:
