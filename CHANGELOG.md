@@ -8,6 +8,8 @@
   names (`FRED-MD-2025m05.csv`, `FRED-QD_2018m05.csv`, `FRED-QD_2019m1.csv`) are read.
 - FRED-QD vintages are dated at the end of their month, like FRED-MD: a file of one panel no
   longer makes the other panel's file of the same month a revised one.
+- `read.first_release` no longer returns the revision of a period first seen in a tier-C capture:
+  that period was published before we captured it and has no first print from that provider.
 - ALFRED series with more than 2,000 vintage dates (long daily series such as `DGS10`) are
   fetched in real-time windows; ECB RTD `Delete` rows are dated by `VALID_TO`, and one reloaded
   the same day is no withdrawal. Both found on live data.
