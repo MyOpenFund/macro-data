@@ -204,6 +204,24 @@ def test_no_command_shows_the_password(store_down, monkeypatch, capsys, catalog,
 
 
 @every_catalog
+def test_daily_check_report_is_scrubbed(
+    store_down, monkeypatch, tmp_path, capsys, catalog, password
+):
+    # the connection string pasted in a numeric variable: open-data-store quotes it in its error,
+    # and only the scrub of `_report` stands between that finding and the outputs
+    reports = store_down(catalog)
+    monkeypatch.setenv("OPEN_DATA_STORE_DATA_INLINING_ROW_LIMIT", catalog)
+    monkeypatch.setenv("MACRO_DATA_LANDING", str(tmp_path / "landing"))
+    monkeypatch.setenv("FRED_API_KEY", "x")
+    assert main(["daily", "--check"]) == 1
+    (written,) = [p.read_text() for p in reports.glob("*.json")]
+    out = capsys.readouterr().out
+    for text in (out, written):
+        assert_clean(text, password)
+        assert "must be an integer, got" in text and "***" in text
+
+
+@every_catalog
 def test_acceptance_report_of_an_unreadable_store(
     store_down, monkeypatch, capsys, catalog, password
 ):
