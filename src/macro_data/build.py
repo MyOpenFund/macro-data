@@ -357,13 +357,13 @@ def _snapshot_versions(
     """Full-vintage sources (FRED-MD/QD files, tier-B captures): diff successive snapshots.
 
     Snapshots are ordered by the time they became known: a regular FRED-MD file at the end of
-    its vintage month; a revised file (``rev`` in its name), or a second file for a month already
-    seen, at its fetch time; a capture at its fetch time. Vintage files of a panel must all be
-    archived before its first publish: an older month archived later reorders history (``verify``
-    reports it).
+    its vintage month; a revised file (``rev`` in its name), or a second file of its panel for a
+    month already seen, at its fetch time; a capture at its fetch time. Vintage files of a panel
+    must all be archived before its first publish: an older month archived later reorders history
+    (``verify`` reports it).
     """
     out: dict[tuple[str, str], list[_Version]] = defaultdict(list)
-    seen_labels: set[str] = set()
+    seen_labels: set[tuple[str, str]] = set()  # (panel, month)
     snaps = []
     for fid, pages, table in groups:  # groups come in fetch order
         fetched = pages[0].fetched_at
@@ -380,10 +380,12 @@ def _snapshot_versions(
             slot[r["period"]] = r
         revised = _is_revised_file(pages[0].request_key)
         for label, keys in sorted(by_label.items(), key=lambda kv: kv[0] or ""):
+            # FRED-MD and FRED-QD publish the same months: a file holds one panel (``md:``, ``qd:``)
+            month = (next(iter(keys)).partition(":")[0], label)
             if label is None:
                 known = None
                 at = fetched
-            elif not revised and label not in seen_labels:
+            elif not revised and month not in seen_labels:
                 at = end_of_day(_month_end(label), FREDMD_TZ)
                 known = KnownAt(at, "published", "vintage_month_end")
             else:
@@ -391,7 +393,7 @@ def _snapshot_versions(
                 known = KnownAt(fetched, "collected", "fetch_time")
                 findings.append(Finding("revised_vintage_file", label, fid))
             if label is not None and not revised:
-                seen_labels.add(label)
+                seen_labels.add(month)
             scope = scope_of(pages[0])
             snaps.append(((at, fetched, fid, label or ""), fid, fetched, label, keys, known, scope))
     snaps.sort(key=lambda s: s[0])

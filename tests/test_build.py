@@ -42,6 +42,7 @@ CAT = load_catalog(
     generated=[
         entry("us_cpi_core", "alfred", "CPILFESL"),
         entry("us_fredmd_rpi", "fredmd", "md:RPI", release=None),
+        entry("us_fredqd_gdpc1", "fredmd", "qd:GDPC1", release=None),
         entry("ea_hicp", "eurostat", "HICP", tier="B", release="eurostat.euro_indicators"),
     ],
 )
@@ -391,6 +392,45 @@ def test_fredmd_late_revised_file_keeps_published_rows(archive):
     after = build(archive, source="fredmd").table.to_pylist()
     assert all(r in after for r in before)
     assert after[-1]["value"] == 1.5 and after[-1]["known_at"] == utc(2026, 11, 2)
+
+
+def test_fredmd_and_fredqd_vintages_of_one_month_are_separate(archive):
+    # the page lists the monthly files first, then the quarterly ones, newest first: the fetch
+    # order of a first load
+    def _qd(name, cells, at):
+        csv = "sasdate,GDPC1\nfactors,1\ntransform,5\n" + cells
+        archive.put(FetchResult("fredmd", name, "vintage", csv.encode(), "t", at, "ok"))
+
+    _md(archive, "2026-11-md.csv", 1.1, utc(2026, 12, 21, 20, 0, 1))
+    _md(archive, "2026-10-md.csv", 1.0, utc(2026, 12, 21, 20, 0, 2))
+    _qd("2026-11-qd.csv", "6/1/2026,24408.011\n9/1/2026,24665.201\n", utc(2026, 12, 21, 20, 0, 3))
+    _qd("2026-10-qd.csv", "6/1/2026,24270.599\n", utc(2026, 12, 21, 20, 0, 4))
+    res = build(archive, source="fredmd")
+    assert res.findings == []  # no file of the other panel is taken for a revised one
+    got = [r for r in res.table.to_pylist() if r["provider_key"] == "qd:GDPC1"]
+    assert {r["known_at_basis"] for r in got} == {"vintage_month_end"}
+    assert [(r["period"], r["vintage_label"], r["value"], r["status"]) for r in got] == [
+        ("2026Q2", "2026-10", 24270.599, "ok"),
+        ("2026Q2", "2026-11", 24408.011, "ok"),
+        ("2026Q3", "2026-11", 24665.201, "ok"),
+    ]
+
+
+def test_fredqd_second_file_of_a_month_is_dated_at_its_fetch(archive):
+    # within one panel the rule stays: the first file of a month has the month end, the next not
+    csv = "sasdate,GDPC1\nfactors,1\ntransform,5\n6/1/2026,{}\n"
+    for name, value, at in (
+        ("2026-08-qd.csv", 1.0, utc(2026, 12, 1, 0, 0, 0)),
+        ("FRED-QD_2026m08.csv", 1.5, utc(2026, 12, 1, 0, 0, 1)),
+    ):
+        payload = csv.format(value).encode()
+        archive.put(FetchResult("fredmd", name, "vintage", payload, "t", at, "ok"))
+    res = build(archive, source="fredmd")
+    assert [(r["value"], r["known_at_basis"]) for r in res.table.to_pylist()] == [
+        (1.0, "vintage_month_end"),
+        (1.5, "fetch_time"),
+    ]
+    assert [(f.code, f.provider_key) for f in res.findings] == [("revised_vintage_file", "2026-08")]
 
 
 def test_alfred_rewritten_history_ignored_and_reported(archive):
