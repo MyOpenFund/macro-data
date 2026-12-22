@@ -323,6 +323,9 @@ def build(
             res.findings.append(Finding("build_failed", source_code, str(exc)))
             res.worsen("error")
             return res
+        # Reported only: whether a calendar finding makes the run degraded is not decided, so the
+        # step stays ok (and an ok step never changes the daily verdict).
+        res.findings.extend(out.findings)
         res.tables = {MACRO_RELEASES.name: out.table, MACRO_FETCH_LOG.name: log}
         res.counts = {"releases": out.table.num_rows, "fetch_log": log.num_rows}
         return res

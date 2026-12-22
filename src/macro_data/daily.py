@@ -147,13 +147,15 @@ def missing_releases(
 def verdict(
     steps: Sequence[StepResult], missing: Sequence[dict], seen: set | frozenset = frozenset()
 ) -> str:
-    """``error`` on any failed step; ``degraded`` on a missing release or a degrading finding
-    not in ``seen`` (the findings of recent announced runs); else ``ok``."""
+    """``error`` on any failed step; ``degraded`` on a missing release or, in a degraded step, a
+    degrading finding not in ``seen`` (the findings of recent announced runs); else ``ok``."""
     if any(s.status == "error" for s in steps):
         return "error"
     if missing:
         return "degraded"
     for s in steps:
+        if s.status == "ok":
+            continue  # its findings are only reported (a calendar build)
         degrading = [f for f in s.findings if f.code in DEGRADING]
         if s.status == "degraded" and not degrading:
             return "degraded"  # degraded for another reason (the publisher's exit 3…)

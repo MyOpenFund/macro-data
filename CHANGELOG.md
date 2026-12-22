@@ -10,6 +10,9 @@
   longer makes the other panel's file of the same month a revised one.
 - `read.first_release` no longer returns the revision of a period first seen in a tier-C capture:
   that period was published before we captured it and has no first print from that provider.
+- `build` of a release calendar reports its findings (`calendar_no_mapped_event`,
+  `superseded_bad_payload`), which were dropped; the step's status and the daily verdict do not
+  change.
 - ALFRED series with more than 2,000 vintage dates (long daily series such as `DGS10`) are
   fetched in real-time windows; ECB RTD `Delete` rows are dated by `VALID_TO`, and one reloaded
   the same day is no withdrawal. Both found on live data.

@@ -212,6 +212,14 @@ def test_old_degrading_findings_are_not_degraded_again(tmp_path):
     assert later.status == "degraded"
 
 
+def test_findings_of_an_ok_step_never_degrade(tmp_path):
+    # a calendar build reports what it met and stays ok
+    f = Finding("calendar_no_mapped_event", "bea:0", "2026-12-11T05:45:00+00:00")
+    r = _quiet(NOW, tmp_path, steps=lambda s: [StepResult("build", findings=[f])])
+    assert r.status == "ok"
+    assert "calendar_no_mapped_event" in next(tmp_path.glob("daily-*.json")).read_text()
+
+
 def test_publisher_degraded_without_findings_stays_degraded():
     r = run_daily(
         NOW,
