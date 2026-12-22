@@ -24,8 +24,8 @@ Each run: fetch → build → landing → catalogue sync (only when the catalogu
 (after a `pg_dump` to `/data/backups`, one per run; after a failed dump nothing is published) →
 surprises → publish → verdict. Without
 `MACRO_DATA_CONTACT_EMAIL` the BLS calendar is skipped (noted in the report). A stage that fails
-(an unreachable store, a provider down) is reported as an error with the catalogue password and
-any credential-looking value removed; the
+(an unreachable store, a provider down) is reported as an error with the catalogue's connection
+string, its password and any credential-looking value removed; the
 report is still written and ntfy still notified. `macro-data daily --check` fails when
 `FRED_API_KEY` is unset, `pg_dump` is missing or the store configuration is incomplete. Pin the
 image with `MACRO_DATA_IMAGE_TAG` (a release tag or a full commit sha). The report JSON is in `<PRIVATE_HOST_DIR>/reports`; exit code 0 ok, 3 degraded, 1 error;

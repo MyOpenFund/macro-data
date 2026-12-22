@@ -162,7 +162,7 @@ def run(store, *, now: datetime | None = None) -> list[Check]:
         try:
             out.append(fn(store, now))
         except Exception as exc:  # noqa: BLE001 - a check failing to read is a failed check
-            from macro_data.daily import scrub
+            from macro_data.redact import scrub
 
             out.append(
                 Check(name, False, f"data unavailable: {type(exc).__name__}: {scrub(str(exc))}")

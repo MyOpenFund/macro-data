@@ -15,6 +15,7 @@ import json
 import os
 import re
 import sys
+import traceback
 from collections.abc import Sequence
 from datetime import UTC, date, datetime, time
 from pathlib import Path
@@ -45,6 +46,7 @@ from macro_data.pipeline import (
     verify,
     worst,
 )
+from macro_data.redact import catalog_secrets, scrub, scrub_findings
 
 LANDING_ENV = "MACRO_DATA_LANDING"
 REPORTS_ENV = "MACRO_DATA_REPORTS"
@@ -107,6 +109,8 @@ def _check_source(source: str) -> None:
 
 def _report(command: str, results: Sequence[StepResult], run_id: str, stream=None) -> int:
     status = worst(results)
+    for r in results:  # the last step before stdout and the report file, for every command
+        r.findings = scrub_findings(r.findings)
     doc = {
         "run_id": run_id,
         "command": command,
@@ -457,7 +461,7 @@ def cmd_daily(args, run_id: str) -> list[StepResult]:
         reports_dir=os.environ.get(REPORTS_ENV),
         ntfy_url=os.environ.get(NTFY_ENV),
         record=args.write,
-        secrets=_catalog_secrets(cfg.catalog),
+        secrets=catalog_secrets(cfg.catalog),
     )
     summary = StepResult("daily", report.status)
     summary.counts = {
@@ -468,17 +472,6 @@ def cmd_daily(args, run_id: str) -> list[StepResult]:
         Finding("missing_release", r["release_id"], r["at"]) for r in report.missing_releases
     ]
     return [*report.steps, summary]
-
-
-def _catalog_secrets(catalog: str) -> list[str]:
-    """The catalogue password, to strip from every text the daily run writes or sends."""
-    from macro_data.backup import BackupError, libpq_params
-
-    try:
-        pw = libpq_params(catalog).get("password")
-    except BackupError:
-        return []
-    return [pw] if pw else []
 
 
 def _daily_check() -> StepResult:
@@ -504,9 +497,7 @@ def _daily_check() -> StepResult:
     try:
         cfg = StoreConfig.from_env()
     except RuntimeError as exc:
-        from macro_data.daily import scrub
-
-        res.findings.append(Finding("check_failed", "store", scrub(str(exc))))
+        res.findings.append(Finding("check_failed", "store", str(exc)))
         res.worsen("error")
         cfg = None
     if cfg is not None and os.environ.get(BACKUP_ENV):
@@ -723,10 +714,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         if isinstance(results, int):  # pull printed its own rows and report
             return results
     except UsageError as exc:  # refused before any work: 1, as market-data; argparse keeps 2
-        print(f"macro-data: {exc}", file=sys.stderr)
+        print(f"macro-data: {scrub(str(exc))}", file=sys.stderr)
         return 1
     except (ArchiveError, ParseError, UserCatalogError) as exc:
-        print(f"macro-data: error: {exc}", file=sys.stderr)
+        print(f"macro-data: error: {scrub(str(exc))}", file=sys.stderr)
+        return 1
+    except Exception as exc:  # noqa: BLE001 - Python's own traceback quotes the raw error texts
+        frames = "".join(traceback.format_tb(exc.__traceback__))
+        text = scrub(str(exc))
+        print(f"{frames}macro-data: error: {type(exc).__name__}: {text}", file=sys.stderr)
         return 1
     return _report(args.name, results, run_id)
 

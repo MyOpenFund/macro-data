@@ -44,6 +44,7 @@ from macro_data.catalog import Catalog, load_catalog
 from macro_data.catalog.user import USER_CATALOG_ENV, check_shadowed, load_user
 from macro_data.contracts import MACRO_FETCH_LOG, MACRO_OBSERVATIONS, MACRO_RELEASES
 from macro_data.http import HttpError
+from macro_data.redact import catalog_secrets, scrub, scrub_findings
 from macro_data.sources import sources
 from macro_data.timing import ReleaseRule
 
@@ -323,6 +324,9 @@ def build(
             res.findings.append(Finding("build_failed", source_code, str(exc)))
             res.worsen("error")
             return res
+        # Reported only: whether a calendar finding makes the run degraded is not decided, so the
+        # step stays ok (and an ok step never changes the daily verdict).
+        res.findings.extend(out.findings)
         res.tables = {MACRO_RELEASES.name: out.table, MACRO_FETCH_LOG.name: log}
         res.counts = {"releases": out.table.num_rows, "fetch_log": log.num_rows}
         return res
@@ -545,9 +549,10 @@ def build_source(
 def publish_store(cfg, run_id: str, *, backup_dir: Path | None) -> StepResult:
     """Run the open-data-store publisher on the macro tables (and ``sources_v1``), after a
     catalogue dump when ``backup_dir`` is set (the store's convention: never publish without
-    a dump)."""
+    a dump). No finding shows the catalogue's connection string."""
     from macro_data.contracts import contracts
 
+    secrets = catalog_secrets(cfg.catalog)
     res = StepResult("publish store")
     if backup_dir:
         from macro_data import backup
@@ -555,7 +560,7 @@ def publish_store(cfg, run_id: str, *, backup_dir: Path | None) -> StepResult:
         try:
             backup.dump_catalog(cfg.catalog, Path(backup_dir))
         except backup.BackupError as exc:
-            res.findings.append(Finding("backup_failed", "pg_dump", str(exc)))
+            res.findings.append(Finding("backup_failed", "pg_dump", scrub(str(exc), secrets)))
             res.worsen("error")
             return res
     tables = sorted({c.table_name for c in contracts()} | {"sources_v1"})
@@ -563,7 +568,19 @@ def publish_store(cfg, run_id: str, *, backup_dir: Path | None) -> StepResult:
     res.counts = {"exit_code": rep.exit_code}
     fatal = getattr(rep, "fatal", None)
     if fatal:
-        res.findings.append(Finding("publish_failed", cfg.catalog, str(fatal)))
+        res.findings.append(Finding("publish_failed", "catalogue", str(fatal)))
+    # Not a DEGRADING code: exit 3 alone degrades the step, so an earlier report that already
+    # named the batch never silences the next day's refusal.
+    for q in getattr(rep, "quarantined", ()):
+        reasons = "; ".join(q["reasons"])
+        res.findings.append(
+            Finding(
+                "batch_refused",
+                q["contract"] or "unknown contract",
+                f"batch {q['batch_id']}: {reasons}",
+            )
+        )
+    res.findings = scrub_findings(res.findings, secrets)
     if rep.exit_code == 3:
         res.worsen("degraded")
     elif rep.exit_code != 0:

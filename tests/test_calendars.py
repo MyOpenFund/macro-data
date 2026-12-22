@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from macro_data import pipeline
 from macro_data.adapters.base import ParseError
 from macro_data.adapters.calendars import CalendarAdapter, parse_ics
 from macro_data.archive import FetchResult, RawArchive
@@ -194,3 +195,16 @@ def test_unreadable_capture_superseded_and_lenient(archive):
     assert calendar_times(lenient.table)  # the good capture still dates observations
     put(archive, cal(ev("20261210", "083000")), utc(2026, 11, 22))
     assert build(archive).num_rows == 1  # superseded by a later readable capture
+
+
+def test_pipeline_keeps_the_calendar_findings_and_its_outcome(archive):
+    # a page of refusal, then a calendar whose titles changed: rows may silently stop
+    put(archive, b"<html>Access Denied</html>", utc(2026, 11, 19))
+    put(archive, cal(ev("20261210", "083000", "CPI for All Urban Consumers")), utc(2026, 11, 20))
+    adapters = {"bls_calendar": CalendarAdapter("bls", contact="x")}
+    step = pipeline.build(archive, CAT, RULES, adapters, source_code="bls_calendar")
+    assert [(f.code, f.provider_key) for f in step.findings] == [
+        ("superseded_bad_payload", "bls:0"),
+        ("calendar_no_mapped_event", "bls:0"),
+    ]
+    assert step.status == "ok" and step.counts["releases"] == 0  # reported, never counted

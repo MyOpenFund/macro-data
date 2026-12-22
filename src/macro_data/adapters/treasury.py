@@ -41,7 +41,7 @@ _NS = {
 }
 _TENOR = re.compile(r"^(\d+)(?:_(\d+))?(MONTH|YEAR)$")
 # Fields the feed carries that are not tenors.
-_IGNORED = {"Id", "NEW_DATE", "BC_30YEARDISPLAY"}
+_IGNORED = {"Id", "DailyTreasuryRealYieldCurveRateDataId", "NEW_DATE", "BC_30YEARDISPLAY"}
 
 
 def tenor_months(field: str, prefix: str) -> float:

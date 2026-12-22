@@ -187,10 +187,3 @@ def test_daily_check_refuses_a_catalogue_pg_dump_cannot_read(monkeypatch, tmp_pa
         f["code"] == "check_failed" and f["provider_key"] == "pg_dump"
         for f in out["steps"][0]["findings"]
     )
-
-
-def test_catalog_secrets():
-    from macro_data.cli import _catalog_secrets
-
-    assert _catalog_secrets("postgres:dbname=l host=c password='my pass'") == ["my pass"]
-    assert _catalog_secrets("/tmp/x.ducklake") == []

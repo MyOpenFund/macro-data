@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
@@ -34,6 +33,7 @@ import httpx
 from macro_data import __version__
 from macro_data.build import Finding
 from macro_data.pipeline import DEGRADING, StepResult
+from macro_data.redact import scrub, scrub_findings
 
 __all__ = [
     "DAILY_SOURCES",
@@ -147,13 +147,15 @@ def missing_releases(
 def verdict(
     steps: Sequence[StepResult], missing: Sequence[dict], seen: set | frozenset = frozenset()
 ) -> str:
-    """``error`` on any failed step; ``degraded`` on a missing release or a degrading finding
-    not in ``seen`` (the findings of recent announced runs); else ``ok``."""
+    """``error`` on any failed step; ``degraded`` on a missing release or, in a degraded step, a
+    degrading finding not in ``seen`` (the findings of recent announced runs); else ``ok``."""
     if any(s.status == "error" for s in steps):
         return "error"
     if missing:
         return "degraded"
     for s in steps:
+        if s.status == "ok":
+            continue  # its findings are only reported (a calendar build)
         degrading = [f for f in s.findings if f.code in DEGRADING]
         if s.status == "degraded" and not degrading:
             return "degraded"  # degraded for another reason (the publisher's exit 3…)
@@ -224,8 +226,8 @@ def run_daily(
     ``max_catch_up_days`` back), so a skipped or failed day is caught up. A degrading finding
     counts only when no recorded, announced run of that window carried it: the build reads the
     whole archive and re-emits historical findings every day. ``record=False`` (a dry run) writes
-    its report but anchors nothing. ``secrets`` (the catalogue password) are replaced in every
-    finding text, beside the pattern-based ``scrub``."""
+    its report but anchors nothing. ``secrets`` (the catalogue's) are replaced in every field of
+    every finding, beside the patterns of ``redact.scrub``."""
     now = now.astimezone(UTC)
     report = DailyReport(started_at=now, recorded=record)
     floor = now - timedelta(days=max_catch_up_days)
@@ -272,7 +274,7 @@ def run_daily(
                 )
             )
     for s in report.steps:  # every text that leaves the run: report, ntfy, stdout
-        s.findings = [Finding(f.code, f.provider_key, scrub(f.detail, secrets)) for f in s.findings]
+        s.findings = scrub_findings(s.findings, secrets)
     report.status = verdict(report.steps, report.missing_releases, seen)
     url = ntfy_url if ntfy_url is not None else os.environ.get(NTFY_ENV)
     report.announced = report.status == "ok" or not url or notify(report, url)
@@ -280,34 +282,12 @@ def run_daily(
         write_report(report, reports_dir)
     except OSError as exc:  # the verdict and ntfy stand; the exit code still tells
         report.steps.append(
-            StepResult("report", "error", findings=[Finding("report_failed", "", scrub(str(exc)))])
+            StepResult(
+                "report", "error", findings=[Finding("report_failed", "", scrub(str(exc), secrets))]
+            )
         )
         report.status = "error"
     return report
-
-
-MAX_DETAIL = 2000  # characters kept of a finding text (bounds the scrub's work)
-_SECRET = re.compile(
-    r"""(?ix)
-    (?P<k>password|passwd|pwd|api_key|apikey|token|secret)(?P<sep>\s*[=:]\s*)
-    (?:''(?:[^']|'(?!'))*''|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|\S+)
-    """
-)
-_USERINFO = re.compile(r"(?i)\b([a-z][a-z0-9+.-]{0,20}://[^/\s:@]{0,200}):[^\s]*@")
-_BEARER = re.compile(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{16,}")
-
-
-def scrub(text: str, secrets: Iterable[str] = ()) -> str:
-    """Remove credentials from a text: the known secret values first (the catalogue password,
-    whatever quoting an error message gives it), then ``key=value`` forms (libpq, quoted or
-    DuckDB-doubled quotes), URL userinfo and bearer tokens."""
-    text = text[:MAX_DETAIL]
-    for s in secrets:
-        if s and len(s) >= 3:
-            text = text.replace(s, "***")
-    text = _SECRET.sub(lambda m: f"{m.group('k')}{m.group('sep')}***", text)
-    text = _USERINFO.sub(lambda m: f"{m.group(1)}:***@", text)
-    return _BEARER.sub(lambda m: f"{m.group(1)} ***", text)
 
 
 def _history(reports_dir, floor: datetime) -> tuple[datetime | None, set]:

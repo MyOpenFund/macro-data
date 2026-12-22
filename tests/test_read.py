@@ -325,6 +325,49 @@ def test_first_release_excludes_initial_backfill(tmp_path):
         assert values(read.first_release(store, "us_gdp_real")) == []
 
 
+def test_first_release_never_a_revision_of_captured_history(tmp_path):
+    # a period first captured as tier C was published before; its next value is a revision
+    rows = [
+        obs("GDPC1", Q3, 100.0, utc(2026, 11, 14, 5, 45), tier="C"),
+        obs("GDPC1", Q3, 100.3, utc(2026, 12, 15, 10), tier="B"),
+        obs("GDPC1", Q4, 99.0, utc(2026, 12, 15, 10), tier="B"),
+    ]
+    with make_store(tmp_path, "s", rows) as store:
+        assert values(read.first_release(store, "us_gdp_real")) == [("2008Q4", 99.0)]
+        # the capture itself is neither a first print nor a vintage
+        assert values(read.first_release(store, "us_gdp_real", as_of=utc(2026, 12, 1))) == []
+        m = read.vintage_matrix(store, "us_gdp_real", date(2026, 1, 1), date(2026, 12, 31))
+        assert m.column_names == ["period", "2026-12-15"]
+
+
+def test_first_release_capture_before_its_segment(tmp_path):
+    # the daily job captures a provider before the day its segment starts
+    rows = [
+        obs("GDPC1", Q3, 100.0, utc(1996, 12, 20), tier="C"),
+        obs("GDPC1", Q3, 100.3, utc(1997, 1, 20), tier="B"),
+        obs("GDPC1", Q4, 99.0, utc(1996, 12, 20), tier="C"),
+        obs("ROUTPUT", Q4, 98.0, utc(1996, 12, 30), source="philly_rtdsm"),
+        obs("GDPC1", Q4, 98.5, utc(1997, 1, 20), tier="B"),
+    ]
+    with make_store(tmp_path, "s", rows, cat=TWO) as store:
+        got = read.first_release(store, "us_gdp_real").to_pylist()
+    # 2008Q3: a revision only. 2008Q4: the covering provider's own first vintage stays
+    assert [(r["period"], r["value"], r["source_code"]) for r in got] == [
+        ("2008Q4", 98.0, "philly_rtdsm")
+    ]
+
+
+def test_first_release_source_stands_beside_a_capture(tmp_path):
+    rows = [
+        obs("GDPC1", Q3, 100.0, utc(2008, 11, 14), tier="C"),
+        obs("GDPC1", Q3, 100.3, utc(2008, 12, 15), tier="B"),
+        obs("ROUTPUT_FIRST", Q3, 99.5, utc(2008, 10, 30, 12, 30), source="philly_rtdsm"),
+    ]
+    with make_store(tmp_path, "s", rows, cat=ROUND) as store:
+        got = read.first_release(store, "us_gdp_real").to_pylist()
+    assert [(r["value"], r["source_code"]) for r in got] == [(99.5, "philly_rtdsm")]
+
+
 def test_known_at_kind_effective():
     assert read.known_at_kind_effective("release_calendar") == "published"
     assert read.known_at_kind_effective("release_rule") == "estimated"

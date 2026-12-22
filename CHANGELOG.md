@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- Treasury: the record id that real-yield entries carry (`DailyTreasuryRealYieldCurveRateDataId`)
+  no longer fails the build of both curves.
+- FRED-MD/QD: the appendix zips of the official page are skipped, and the history zips' member
+  names (`FRED-MD-2025m05.csv`, `FRED-QD_2018m05.csv`, `FRED-QD_2019m1.csv`) are read.
+- FRED-QD vintages are dated at the end of their month, like FRED-MD: a file of one panel no
+  longer makes the other panel's file of the same month a revised one.
+- `read.first_release` no longer returns the revision of a period first seen in a tier-C capture:
+  that period was published before we captured it and has no first print from that provider.
+- `build` of a release calendar reports its findings (`calendar_no_mapped_event`,
+  `superseded_bad_payload`), which were dropped; the step's status and the daily verdict do not
+  change.
+- `publish` reports one finding (`batch_refused`) per batch the open-data-store publisher refused,
+  with its contract, batch id and reasons; the exit code does not change.
+- Security: the store's connection string and password no longer appear in any finding (every field
+  is scrubbed), in either JSON report or in an error printed by a command, whatever the quoting.
+  An unexpected error prints its place and its scrubbed text instead of a raw traceback (exit 1 as
+  before), and every report cuts a text at 2,000 characters, as the daily report did.
 - ALFRED series with more than 2,000 vintage dates (long daily series such as `DGS10`) are
   fetched in real-time windows; ECB RTD `Delete` rows are dated by `VALID_TO`, and one reloaded
   the same day is no withdrawal. Both found on live data.

@@ -267,13 +267,18 @@ def series_asof(
     return _table(rows)
 
 
-def _by_segment(store, series_id: str, as_of: datetime) -> tuple[list[dict], list[dict]]:
+def _by_segment(
+    store, series_id: str, as_of: datetime, *, captures: bool = False
+) -> tuple[list[dict], list[dict]]:
     """(revision versions, first-release-source versions) known at as_of; a revision version is
-    kept only from the provider whose segment covers its vintage date."""
+    kept only from the provider whose segment covers its vintage date. Tier-C rows are left out;
+    ``captures=True`` keeps them, also those captured outside the segment."""
     revision, first_source = [], []
     for seg in _segments(store, series_id):
         for r in _versions(store, seg, as_of):
             if r["pit_tier"] == "C":
+                if captures:
+                    (first_source if seg["first_release_only"] else revision).append(r)
                 continue
             if seg["first_release_only"]:
                 first_source.append(r)
@@ -284,16 +289,21 @@ def _by_segment(store, series_id: str, as_of: datetime) -> tuple[list[dict], lis
 
 def _first_per_period(rows: list[dict]) -> dict[date, dict]:
     """The earliest published version of each period. A period whose earliest version is
-    ``initial_backfill`` has no first release from this source: its later versions are
-    revisions, never a first print."""
+    ``initial_backfill``, or that its provider series first showed in a tier-C capture, has no
+    first release from this source: its later versions are revisions, never a first print."""
     first: dict[date, dict] = {}
     seen: set[date] = set()
+    captured: set[tuple[str, str, date]] = set()
     for r in sorted(rows, key=lambda r: r["known_at"]):
         d = r["valid_date"]
+        series_period = (r["source_code"], r["provider_key"], d)
         if d in seen or r["status"] == "withdrawn":
             continue
+        if r["pit_tier"] == "C":
+            captured.add(series_period)
+            continue
         seen.add(d)
-        if not r["initial_backfill"]:
+        if not r["initial_backfill"] and series_period not in captured:
             first[d] = r
     return first
 
@@ -302,10 +312,10 @@ def first_release(store, series_id: str, *, as_of: datetime | None = None) -> pa
     """The first published value of every period (flash when there is one), known at as_of.
 
     The entry's first-release source wins where it has the period, unless the revision source
-    printed it earlier; a period first seen as ``initial_backfill`` has no first release from
-    that source."""
+    printed it earlier; a period first seen as ``initial_backfill`` or in a tier-C capture has no
+    first release from that source."""
     as_of = _aware(as_of, "as_of")
-    revision, first_source = _by_segment(store, series_id, as_of)
+    revision, first_source = _by_segment(store, series_id, as_of, captures=True)
     first = _first_per_period(revision)
     for d, r in _first_per_period(first_source).items():
         # the first-release source wins unless the revision source printed the period earlier
