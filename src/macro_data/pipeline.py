@@ -567,6 +567,17 @@ def publish_store(cfg, run_id: str, *, backup_dir: Path | None) -> StepResult:
     fatal = getattr(rep, "fatal", None)
     if fatal:
         res.findings.append(Finding("publish_failed", cfg.catalog, str(fatal)))
+    # Not a DEGRADING code: exit 3 alone degrades the step, so an earlier report that already
+    # named the batch never silences the next day's refusal.
+    for q in getattr(rep, "quarantined", ()):
+        reasons = "; ".join(q["reasons"])
+        res.findings.append(
+            Finding(
+                "batch_refused",
+                q["contract"] or "unknown contract",
+                f"batch {q['batch_id']}: {reasons}",
+            )
+        )
     if rep.exit_code == 3:
         res.worsen("degraded")
     elif rep.exit_code != 0:

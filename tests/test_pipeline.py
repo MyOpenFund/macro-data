@@ -5,7 +5,7 @@ import httpx
 import pytest
 from fred_mock import is_vintagedates, vintagedates
 from open_data_store.config import StoreConfig
-from open_data_store.publisher import approve_contract, publish_pending
+from open_data_store.publisher import PublishReport, approve_contract, publish_pending
 from open_data_store.reader import Store
 
 from macro_data.adapters.base import FetchRequest
@@ -13,6 +13,7 @@ from macro_data.adapters.fred import FredAdapter
 from macro_data.archive import RawArchive
 from macro_data.catalog import CatalogEntry, Segment, load_catalog
 from macro_data.contracts import MACRO_FETCH_LOG, MACRO_OBSERVATIONS, contracts
+from macro_data.daily import verdict
 from macro_data.http import RateLimitedClient
 from macro_data.pipeline import backfill, build, fetch, publish, verify
 from macro_data.timing import load_rules
@@ -328,4 +329,53 @@ def test_publish_store_reports_fatal(monkeypatch, tmp_path):
     assert res.status == "error"
     assert [(f.code, f.detail) for f in res.findings] == [
         ("publish_failed", "Could not set lock on file")
+    ]
+
+
+def test_publish_store_names_every_refused_batch(archive, tmp_path):
+    import macro_data.pipeline as pipeline
+
+    # the publisher itself refuses these batches: their contracts are not approved
+    fetch(adapter(), [FetchRequest("observations", KEYS)], archive)
+    tables = built(archive).tables
+    cfg = StoreConfig(data_root=tmp_path / "store", catalog=str(tmp_path / "meta.ducklake"))
+    by_name = {c.name: c for c in contracts()}
+    landed = publish(
+        {by_name[n]: t for n, t in tables.items()}, landing=cfg.landing, run_id="r", write=True
+    )
+    res = pipeline.publish_store(cfg, "p", backup_dir=None)
+    assert res.status == "degraded" and res.counts == {"exit_code": 3}  # as before
+    assert sorted((f.code, f.provider_key) for f in res.findings) == [
+        ("batch_refused", "macro_fetch_log"),
+        ("batch_refused", "macro_observations"),
+        ("batch_refused", "sources"),
+    ]
+    assert sorted(f.detail for f in res.findings) == sorted(
+        f"batch {b}: contract_not_approved" for b in landed.batches
+    )
+    # a refused batch is never silenced by an earlier report: it degrades the day every time
+    assert verdict([res], [], {(f.code, f.provider_key, f.detail) for f in res.findings}) == (
+        "degraded"
+    )
+
+
+def test_publish_store_refused_batch_without_a_readable_manifest(monkeypatch, tmp_path):
+    import macro_data.pipeline as pipeline
+
+    rep = PublishReport(run_id="p", started_at="2026-12-21T20:55:28+00:00")
+    rep.quarantined = [
+        {"batch_id": "0" * 32, "contract": None, "reasons": ["manifest_invalid"]},
+        {
+            "batch_id": "1" * 32,
+            "contract": "macro_releases",
+            "reasons": ["conflicting_republish:35", "x"],
+        },
+    ]
+    monkeypatch.setattr(pipeline, "publish_pending", lambda *a, **k: rep)
+    cfg = StoreConfig(data_root=tmp_path / "store", catalog=str(tmp_path / "meta.ducklake"))
+    res = pipeline.publish_store(cfg, "p", backup_dir=None)
+    assert res.status == "degraded"
+    assert [(f.provider_key, f.detail) for f in res.findings] == [
+        ("unknown contract", f"batch {'0' * 32}: manifest_invalid"),
+        ("macro_releases", f"batch {'1' * 32}: conflicting_republish:35; x"),
     ]
