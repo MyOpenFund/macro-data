@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Treasury: the record id that real-yield entries carry (`DailyTreasuryRealYieldCurveRateDataId`)
+  no longer fails the build of both curves.
 - ALFRED series with more than 2,000 vintage dates (long daily series such as `DGS10`) are
   fetched in real-time windows; ECB RTD `Delete` rows are dated by `VALID_TO`, and one reloaded
   the same day is no withdrawal. Both found on live data.

@@ -42,6 +42,17 @@ def test_real_curve():
     assert all(r["curve_id"] == "us_ust_real" for r in rows)
 
 
+def test_real_curve_entry_with_a_record_id():
+    # from 11 June 2025 the official real-yield entries carry a record id, which is no tenor
+    rows = A.parse(result("real_2025_june.xml", kind="real")).to_pylist()
+    days = {r["period"]: {} for r in rows}
+    for r in rows:
+        days[r["period"]][r["provider_key"]] = r["value"]
+    keys = ["real:10y", "real:20y", "real:30y", "real:5y", "real:7y"]
+    assert {d: sorted(v) for d, v in days.items()} == {"2025-06-10": keys, "2025-06-11": keys}
+    assert days["2025-06-11"]["real:5y"] == 1.72
+
+
 def test_missing_tenor_is_absent_not_zero():
     rows = A.parse(result("par_1990.xml", key="par:1990")).to_pylist()
     keys = {r["provider_key"] for r in rows}
