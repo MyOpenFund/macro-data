@@ -4,9 +4,10 @@ Each monthly vintage file is its own provider series set (``source_code="fredmd"
 ``provider_key="md:<MNEMONIC>"`` or ``"qd:<MNEMONIC>"``), the only route to spliced or adjusted
 series with no ALFRED id. The files carry a month, not a day: the build dates a vintage at the end
 of its month, New York (basis ``vintage_month_end``). File names are irregular
-(``2026-rev-08-md.csv``): the index page is listed, never a hard-coded pattern; a link whose name
-yields no year-month label (``current.csv``) is skipped, since every vintage is also published
-under its month.
+(``2026-rev-08-md.csv``, ``FRED-QD_2019m1.csv`` in a history zip): the index page is listed, never
+a hard-coded pattern; a link whose name yields no year-month label (``current.csv``) is skipped,
+since every vintage is also published under its month, and so are the appendix zips (series
+descriptions, no vintage).
 """
 
 from __future__ import annotations
@@ -33,7 +34,8 @@ __all__ = ["INDEX_URL", "FredMdAdapter", "generated_entries", "transform_codes",
 INDEX_URL = "https://www.stlouisfed.org/research/economists/mccracken/fred-databases"
 RATE_PER_MIN = 20
 SOURCE = "fredmd"
-_LABEL = re.compile(r"(?<!\d)(\d{4})-(?:[a-z]+-)?(\d{2})(?!\d)", re.IGNORECASE)
+# 2026-08, 2026-rev-08 or 2019m1
+_LABEL = re.compile(r"(?<!\d)(\d{4})(?:-(?:[a-z]+-)?(\d{2})|m(\d{1,2}))(?!\d)", re.IGNORECASE)
 _DATE = re.compile(r"^(\d{1,2})/(\d{1,2})/(\d{4})$")
 
 
@@ -50,12 +52,18 @@ class _Links(HTMLParser):
 
 
 def vintage_label(name: str) -> str | None:
-    """``2026-rev-08-md.csv`` → ``2026-08``; None when the name holds no year-month."""
+    """``2026-rev-08-md.csv`` → ``2026-08``, ``FRED-QD_2019m1.csv`` → ``2019-01``; None when the
+    name holds no year-month."""
     base = name.rsplit("/", 1)[-1]
     m = _LABEL.search(base)
-    if not m or not 1 <= int(m.group(2)) <= 12:
+    month = int(m.group(2) or m.group(3)) if m else 0
+    if not 1 <= month <= 12:
         return None
-    return f"{m.group(1)}-{m.group(2)}"
+    return f"{m.group(1)}-{month:02d}"
+
+
+def _is_appendix(name: str) -> bool:
+    return "appendix" in name.lower()
 
 
 def _panel(name: str) -> str | None:
@@ -276,6 +284,8 @@ class FredMdAdapter:
                 continue
             if low.endswith(".csv") and vintage_label(name) is None:
                 continue
+            if _is_appendix(name):
+                continue
             if url not in out:
                 out.append(url)
         if not out:
@@ -287,6 +297,8 @@ class FredMdAdapter:
             return pa.table({"url": pa.array(self.list_files(result), pa.string())})
         if result.kind != "vintage":
             raise ParseError(f"unknown FRED-MD kind {result.kind!r}")
+        if _is_appendix(result.request_key):  # archived before the index listing skipped them
+            return RAW_OBS_SCHEMA.empty_table()
         rows = []
         for name, payload in _members(result):
             rows.extend(_parse_csv(name, payload, result.request_key))
