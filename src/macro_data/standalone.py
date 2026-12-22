@@ -29,6 +29,7 @@ from macro_data.catalog import Catalog, CatalogEntry
 from macro_data.catalog.user import USER_CATALOG_ENV, adhoc_entry
 from macro_data.http import HttpError
 from macro_data.pipeline import StepResult
+from macro_data.redact import catalog_secrets, scrub
 
 __all__ = [
     "APPROVED_BY",
@@ -328,8 +329,9 @@ def _open_store(cfg: StoreConfig):
         store = Store.open(cfg)
     except Exception as exc:  # noqa: BLE001 - duckdb raises its own IOException
         if "lock" in str(exc).lower():
+            name = scrub(cfg.catalog, catalog_secrets(cfg.catalog))
             raise ValueError(
-                f"store catalogue {cfg.catalog} is in use by another process (a DuckDB file "
+                f"store catalogue {name} is in use by another process (a DuckDB file "
                 "catalogue admits one process at a time); retry when it has finished"
             ) from exc
         raise
@@ -347,8 +349,9 @@ def _check_writable(cfg: StoreConfig) -> None:
         connect(cfg, read_only=False).close()
     except Exception as exc:  # noqa: BLE001 - duckdb raises its own IOException
         if "lock" in str(exc).lower():
+            name = scrub(cfg.catalog, catalog_secrets(cfg.catalog))
             raise ValueError(
-                f"store catalogue {cfg.catalog} is in use by another process (a DuckDB file "
+                f"store catalogue {name} is in use by another process (a DuckDB file "
                 "catalogue admits one process at a time); retry when it has finished"
             ) from exc
         raise

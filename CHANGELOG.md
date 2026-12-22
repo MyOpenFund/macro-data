@@ -15,6 +15,10 @@
   change.
 - `publish` reports one finding (`batch_refused`) per batch the open-data-store publisher refused,
   with its contract, batch id and reasons; the exit code does not change.
+- Security: the store's connection string and password no longer appear in any finding (every field
+  is scrubbed), in either JSON report or in an error printed by a command, whatever the quoting.
+  An unexpected error prints its place and its scrubbed text instead of a raw traceback (exit 1 as
+  before), and every report cuts a text at 2,000 characters, as the daily report did.
 - ALFRED series with more than 2,000 vintage dates (long daily series such as `DGS10`) are
   fetched in real-time windows; ECB RTD `Delete` rows are dated by `VALID_TO`, and one reloaded
   the same day is no withdrawal. Both found on live data.
