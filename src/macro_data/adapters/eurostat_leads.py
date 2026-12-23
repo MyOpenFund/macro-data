@@ -22,6 +22,14 @@ from macro_data.adapters.base import ParseError
 __all__ = ["TOPICS", "read_lead", "topic_of"]
 
 LEAD_CHARS = 2500
+# Longest delay seen since 2001 between the start of a period and its release, plus a margin.
+MAX_LAG_DAYS = {
+    "unemployment": 100,
+    "hicp_flash": 45,
+    "gdp": 210,
+    "industrial_production": 125,
+    "retail_trade": 125,
+}
 
 _MONTHS = (
     "january february march april may june july august september october november december"
@@ -41,6 +49,8 @@ _MOVE_IN_EA = re.compile(rf"(?:{_MOVE})(?: both)? in (?:the )?(?:both )?(?:{_EA}
 # "Euro-zone (and EU15) GDP (both) grew by 0.1%"
 # "fell by 0.5% and 0.1% respectively", after a sentence that names the euro area first
 _MOVE_RESPECTIVE = re.compile(rf"(?:{_MOVE}) and (?:by )?\d+\.\d ?% respectively", re.I)
+# "GDP recorded 0.0% growth in the euro-zone" (May 2003); a negative growth has another wording
+_RECORDED = re.compile(rf"GDP (?P<up>recorded) (?P<value>\d+\.\d) ?% growth in {_EA}", re.I)
 _EA_GDP_MOVE = re.compile(rf"{_EA}(?: and (?:the )?EU ?\d*)? GDP (?:both )?(?:{_MOVE})", re.I)
 # a month with a day before it is the date of the release
 _PERIOD_MONTH = re.compile(
@@ -84,7 +94,9 @@ _TITLES = (
     (
         "gdp",
         re.compile(
-            r"^(?!.*\bof GDP\b)(?!.*G20).*\bGDP (?:both )?(?:up|down|stable|unch|grew|growth)", re.I
+            r"^(?!.*\bof GDP\b)(?!.*G20).*\bGDP (?:and EU ?\d* )?(?:both )?"
+            r"(?:up|down|stable|unch|grew|growth)",
+            re.I,
         ),
     ),
 )
@@ -131,7 +143,7 @@ def _before(d: date, months: int) -> date:
 
 
 def _signed(m: re.Match) -> float:
-    if m.group("flat"):
+    if m.groupdict().get("flat"):
         return 0.0
     return float(m.group("value")) * (1 if m.group("up") else -1)
 
@@ -167,10 +179,17 @@ def _monthly(topic: str, sentences: list[str]) -> tuple[date, float]:
             continue
         move = _MOVE_IN_EA.search(s)
         pair = _two_months(s)
-        months = [_month(n, int(y)) for n, y in _PERIOD_MONTH.findall(s) if y]
-        if pair is None and opened and months == [_before(opened, 1)]:
-            pair = (opened, months[0])
         opening = re.findall(rf"(?i)\bin ({_MONTH}) (\d{{4}}),", s)
+        months = [_month(n, int(y)) for n, y in _PERIOD_MONTH.findall(s) if y]
+        # "..., production fell by 17.1% compared with March 2020": a sentence that opens with its
+        # own month states that month's (revised) figure, never the one before's
+        if (
+            pair is None
+            and opened
+            and not opening
+            and re.search(r"(?i)\bcompared (?:to|with)\b", s)
+        ):
+            pair = (opened, months[0]) if months == [_before(opened, 1)] else None
         opened = _month(opening[-1][0], int(opening[-1][1])) if opening else None
         if not _SUBJECT[topic].search(s) or move is None or pair is None:
             continue
@@ -184,6 +203,15 @@ def _monthly(topic: str, sentences: list[str]) -> tuple[date, float]:
 
 
 def read_lead(topic: str, text: str, day: date) -> tuple[date, float]:
+    """``_read_lead``, refused when the period is not a recent one: a first figure comes within
+    ``MAX_LAG_DAYS`` of the start of its period."""
+    start, value = _read_lead(topic, text, day)
+    if not 0 < (day - start).days <= MAX_LAG_DAYS[topic]:
+        raise ParseError(f"{topic}: period {start} is not one a release of {day} states first")
+    return start, value
+
+
+def _read_lead(topic: str, text: str, day: date) -> tuple[date, float]:
     """``(period start, value)`` of the euro area in the lead of a release on ``topic``
     published on ``day`` (which gives the year of a month stated without one)."""
     if topic not in TOPICS:
@@ -191,18 +219,19 @@ def read_lead(topic: str, text: str, day: date) -> tuple[date, float]:
     flat = _clean(text)[:LEAD_CHARS]
     if topic in ("unemployment", "hicp_flash"):
         for rx in _UNEMPLOYMENT if topic == "unemployment" else (_HICP,):
-            m = rx.search(flat)
-            if m:
+            for m in rx.finditer(flat):
                 before = flat[: m.start()].rsplit(". ", 1)[-1]
-                if re.search(r"\bEU ?\d*\b", before) and not re.search(r"euro", before, re.I):
-                    continue
+                if not re.search(rf"{_EA}", before + m.group(), re.I):
+                    continue  # the EU, a country: only a sentence that names the euro area counts
                 return _dated(m.group("month"), m.group("year"), day), float(m.group("value"))
         raise ParseError(f"{topic}: no rate with its month in the lead")
     sentences = _SENTENCE.split(flat)
     if topic != "gdp":
         return _monthly(topic, sentences)
     for s in sentences:
-        move = _EA_GDP_MOVE.search(s) or ("GDP" in s and _MOVE_IN_EA.search(s))
+        move = (
+            _EA_GDP_MOVE.search(s) or ("GDP" in s and _MOVE_IN_EA.search(s)) or _RECORDED.search(s)
+        )
         # "grew by 0.3% in the third quarter of ...", else "In the third quarter of ..., GDP grew"
         quarter = move and (
             _PERIOD_QUARTER.search(s, move.end())

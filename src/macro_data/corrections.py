@@ -143,9 +143,9 @@ _LIMITS = """
 - **Euro-area revisions** (inflation, unemployment, GDP level, sentiment) come from the ECB
   Real-Time Database until the end of 2027. It has about eight vintages a year, so a revision often
   arrives days or weeks after its publication. Its dates were compared one by one with the
-  releases in December 2026: the cases above are the only ones found. First published values of
-  inflation and unemployment come from the release itself, at its time; `ea_gdp_real` and
-  `ea_esi` have the ECB dates only.
+  releases since 2001 in December 2026: the cases above are the only ones found. First
+  published values of inflation and unemployment come from the release itself, at its time;
+  `ea_gdp_real` and `ea_esi` have the ECB dates only.
 - **Euro-area core inflation, GDP growth, and the monthly change of industrial production and
   retail trade** have their first published values (core inflation since 2015, the others since
   2001) but no dated revisions: their full history is tier C, refused unless `allow_tier_c=True`.
@@ -154,7 +154,8 @@ _LIMITS = """
 - **The euro area grew** from 12 to 21 countries: a first value covers the countries of its day.
 - **Eurostat releases corrected in place** (inflation of January 2015 and January 2026, GDP of
   13 May 2016 and 15 May 2019, industrial production of December 2024) are left out: Eurostat
-  overwrote the original value.
+  overwrote the original value. Before 2025 the news feed does not mark a corrected text, so an
+  older correction could be read as a first value; none was found.
 - **US consumer price vintages** each have their own index base (changed in 1953, 1962, 1971 and
   1988 for the unadjusted index): compare values of one vintage only.
 - **Old US retail sales** (`us_retail_sales_sic`): for March 1970 to February 1972 and June 1991

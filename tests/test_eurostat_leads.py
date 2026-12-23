@@ -364,7 +364,7 @@ def test_press_codes_and_fetch():
     import httpx
 
     codes = press_codes()
-    assert len(codes) == len(set(codes)) == 175 and codes[0].startswith("STAT/01/")
+    assert len(codes) == len(set(codes)) == 176 and codes[0].startswith("STAT/01/")
     seen = []
 
     def handler(request):
@@ -411,3 +411,42 @@ def test_build_dates_leads(tmp_path):
         ),
     }
     assert [f.code for f in res.findings] == ["revised_in_place"]
+
+
+@pytest.mark.parametrize(
+    "move", ["edged down", "was down", "slipped", "rebounded", "rose by about"]
+)
+@pytest.mark.parametrize("subject", ["industrial production", "the volume of retail trade"])
+def test_an_unknown_verb_never_gives_the_figure_of_the_month_before(subject, move):
+    topic = "industrial_production" if "ind" in subject else "retail_trade"
+    text = (
+        f"In October 2026, compared with September 2026, seasonally adjusted {subject} {move} by "
+        f"0.4% in the euro area and by 0.3% in the EU, according to first estimates. In September "
+        f"2026, {subject} grew by 0.6% in the euro area and by 0.5% in the EU."
+    )
+    with pytest.raises(ParseError):
+        read_lead(topic, text, date(2026, 12, 7))
+
+
+def test_only_a_sentence_on_the_euro_area_gives_unemployment():
+    text = "The Union's unemployment rate was 6.0% in October 2026. "
+    with pytest.raises(ParseError):
+        read_lead("unemployment", text, date(2026, 12, 1))
+    euro = "The euro area unemployment rate was 6.3% in October 2026."
+    assert read_lead("unemployment", text + euro, date(2026, 12, 1)) == (date(2026, 10, 1), 6.3)
+
+
+def test_a_period_too_old_for_its_release_is_refused():
+    text = "The euro area unemployment rate was 6.3% in October 2025."
+    with pytest.raises(ParseError, match="not one a release"):
+        read_lead("unemployment", text, date(2026, 12, 1))
+
+
+def test_two_gdp_flashes_with_their_own_wording():
+    assert topic_of("Euro area GDP and EU27 up by 0.8%") == "gdp"
+    assert topic_of("Flash estimates for the first quarter of 2003 Euro-zone and EU15 GDP stable")
+    text = (
+        "GDP recorded 0.0% growth in the euro-zone 1 and in the EU15 during the first quarter of "
+        "2003, compared to the previous quarter, according to flash 2 estimates published today."
+    )
+    assert read_lead("gdp", text, date(2003, 5, 15)) == (date(2003, 1, 1), 0.0)

@@ -45,7 +45,7 @@ def test_packaged_list():
     known = load_catalog().entries
     assert "corrected" in KNOWN_AT_BASES
     assert Counter((c.source_code, len(c.series_ids)) for c in ALL) == {
-        ("ecb_rtd", 1): 32,
+        ("ecb_rtd", 1): 36,
         ("ecb_rtd", 3): 1,
         ("alfred", 2): 3,
         ("alfred", 11): 2,
@@ -67,6 +67,8 @@ def test_packaged_list():
         ("ea_gdp_real", date(2010, 9, 1), utc(2010, 9, 2, 9)),
         ("ea_hicp_yoy", date(2009, 1, 14), utc(2009, 1, 15, 10)),
         ("ea_unemployment_rate", date(2005, 11, 30), utc(2005, 12, 1, 10)),
+        ("ea_unemployment_rate", date(2004, 6, 30), utc(2004, 7, 1, 21, 59, 59)),
+        ("ea_gdp_real", date(2003, 3, 5), utc(2003, 3, 6, 22, 59, 59)),
         ("ea_gdp_real", date(2007, 1, 10), utc(2007, 2, 7, 22, 59, 59)),
         ("ea_esi", date(2005, 6, 1), utc(2005, 6, 30, 21, 59, 59)),
         ("us_pce_core_price_index", date(2026, 1, 22), utc(2026, 1, 22, 15)),
@@ -227,7 +229,7 @@ def test_date_corrections_table():
     t = read.date_corrections()
     assert t.num_rows == sum(len(c.series_ids) for c in ALL)
     hicp = read.date_corrections("ea_hicp_yoy").to_pylist()
-    assert len(hicp) == 7 and {r["certainty"] for r in hicp} == {"proven"}
+    assert len(hicp) == 8 and {r["certainty"] for r in hicp} == {"proven"}
     assert [r["vintage_day"] for r in hicp] == sorted(r["vintage_day"] for r in hicp)
     assert {r["periods"] for r in hicp} == {None}
     h15 = read.date_corrections("us_h15_cmt_2y").to_pylist()
