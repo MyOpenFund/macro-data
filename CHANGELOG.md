@@ -4,6 +4,7 @@
 
 - Treasury: years before a curve exists (real yields before 2003) are not requested. A 1990-to-today
   load stopped on their 404 before any real yield was fetched.
+- Works with open-data-store 0.5 (`>=0.4.1,<0.6`, was `<0.5`); the Docker image installs 0.5.0.
 - Euro-area HICP, real GDP, unemployment and sentiment stay on the ECB Real-Time Database until
   2027-12-31 (was 2026-12-31): on the switch to Eurostat captures their history is tier C, which
   reads refuse, so the series would have been empty on 1 January 2027.
@@ -37,6 +38,8 @@
   change.
 - `publish` reports one finding (`batch_refused`) per batch the open-data-store publisher refused,
   with its contract, batch id and reasons; the exit code does not change.
+- `publish` also reports one finding (`batch_error`) per batch the publisher left in `landing/` on an
+  error: from open-data-store 0.5, a batch of an unknown contract is one of them.
 - Security: the store's connection string and password no longer appear in any finding (every field
   is scrubbed), in either JSON report or in an error printed by a command, whatever the quoting.
   An unexpected error prints its place and its scrubbed text instead of a raw traceback (exit 1 as
