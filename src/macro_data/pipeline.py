@@ -76,6 +76,7 @@ DEGRADING = frozenset(
         "incomplete_fetch",
         "provider_history_changed",
         "revised_vintage_file",
+        "revised_vintage_not_applied",
         "superseded_bad_payload",
         "calendar_time_refused",
         "duplicate_vintage_member",
