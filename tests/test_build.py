@@ -633,6 +633,220 @@ def test_fast_release_previous_month_flagged_in_first_vintage(archive):
     assert flags == {"2008-08": True, "2008-09": False}
 
 
+def _flags(res):
+    """period → initial_backfill of its first row."""
+    out = {}
+    for r in sorted(res.table.to_pylist(), key=lambda r: r["known_at"]):
+        out.setdefault((r["provider_key"], r["period"]), r["initial_backfill"])
+    return {p: f for (_k, p), f in out.items()}
+
+
+def test_history_added_later_by_alfred_is_backfill(archive):
+    # US payrolls: 1939-1950 entered ALFRED with the vintage of 1961-11-04, beside October's print
+    old = [f"{y}-{m:02d}-01" for y in range(1939, 1951) for m in range(1, 13)]
+    alfred_fetch(
+        archive,
+        [
+            # sorted by observation date, as ALFRED answers: the old history comes first
+            *[o(d, "30.0", "1961-11-04", "1962-02-01") for d in old],
+            *[o(d, "30.5", "1962-02-02") for d in old],
+            o("1961-08-01", "54.0", "1961-10-07"),
+            o("1961-09-01", "54.1", "1961-10-07"),
+            o("1961-10-01", "54.2", "1961-11-04"),
+        ],
+    )
+    res = build(archive)
+    flags = _flags(res)
+    assert len(old) == 144 and all(flags[d[:7]] for d in old)
+    assert flags["1961-08"] and not flags["1961-09"] and not flags["1961-10"]
+    # only the row that brought the history is flagged, not its later revision
+    assert sum(r["initial_backfill"] for r in res.table.to_pylist()) == 145
+
+
+def test_several_new_periods_in_one_vintage_are_first_prints(archive):
+    # the October 2025 payrolls came out with November's, after the shutdown: both are new
+    alfred_fetch(
+        archive,
+        [
+            o("2025-08-01", "159.5", "2025-11-20"),
+            o("2025-09-01", "159.6", "2025-11-20"),
+            o("2025-10-01", "159.5", "2025-12-16"),
+            o("2025-11-01", "159.6", "2025-12-16"),
+        ],
+    )
+    assert _flags(build(archive)) == {
+        "2025-08": True,
+        "2025-09": False,
+        "2025-10": False,
+        "2025-11": False,
+    }
+
+
+def test_hole_filled_after_a_later_period_is_backfill(archive):
+    # October arrives once November is known. In ALFRED it can be a true first print: the loss is
+    # accepted (a first release can be missing, never invented)
+    alfred_fetch(
+        archive,
+        [
+            o("2025-08-01", "1", "2025-10-24"),
+            o("2025-09-01", "2", "2025-10-24"),
+            o("2025-11-01", "4", "2025-12-18"),
+            o("2025-10-01", "3", "2026-01-13"),
+            o("2025-12-01", "5", "2026-01-13"),
+        ],
+    )
+    flags = _flags(build(archive))
+    assert flags["2025-10"] and not flags["2025-11"] and not flags["2025-12"]
+
+
+def test_hole_filled_after_a_vintage_of_old_history_only(archive):
+    # the vintage that brings only 1950 does not lower the latest period known
+    alfred_fetch(
+        archive,
+        [
+            o("1950-01-01", "0.5", "2025-11-20"),
+            o("2025-07-01", "1", "2025-10-24"),
+            o("2025-08-01", "3", "2025-12-18"),
+            o("2025-09-01", "4", "2025-10-24"),
+        ],
+    )
+    flags = _flags(build(archive))
+    assert flags == {"1950-01": True, "2025-07": True, "2025-08": True, "2025-09": False}
+
+
+def test_missing_cell_then_value(archive):
+    # "." cells: the first vintage's latest period stays the only possible first print there, and
+    # a period listed without a value is first printed when its value comes
+    alfred_fetch(
+        archive,
+        [
+            o("2008-08-01", "1", "2008-10-16"),
+            o("2008-09-01", "2", "2008-10-16"),
+            o("2008-10-01", ".", "2008-10-16", "2008-11-18"),
+            o("2008-10-01", "3", "2008-11-19"),
+            o("2008-11-01", "4", "2008-11-19"),
+        ],
+    )
+    got = {
+        r["period"]: r["initial_backfill"]
+        for r in build(archive).table.to_pylist()
+        if r["status"] == "ok"
+    }
+    assert got == {"2008-08": True, "2008-09": True, "2008-10": False, "2008-11": False}
+
+
+def test_two_missing_cells_then_values(archive):
+    # neither period had a value in the first vintage: both are first printed later
+    alfred_fetch(
+        archive,
+        [
+            o("2008-08-01", "1", "2008-10-16"),
+            o("2008-09-01", ".", "2008-10-16", "2008-11-18"),
+            o("2008-10-01", ".", "2008-10-16", "2008-11-18"),
+            o("2008-09-01", "2", "2008-11-19"),
+            o("2008-10-01", "3", "2008-11-19"),
+        ],
+    )
+    got = {
+        r["period"]: r["initial_backfill"]
+        for r in build(archive).table.to_pylist()
+        if r["status"] == "ok"
+    }
+    assert got == {"2008-08": True, "2008-09": False, "2008-10": False}
+
+
+def test_forecasts_are_never_backfill():
+    from macro_data.build import _initial_backfill, _Version
+
+    def v(period, start):
+        return _Version(period, start, "M", 1.0, "ok", (date(2020, 1, 1),), "f", utc(2026, 1, 1))
+
+    versions = {
+        ("K", "2019-12"): [v("2019-12", date(2019, 12, 1))],
+        ("K", "2020-01"): [v("2020-01", date(2020, 1, 1))],
+    }
+    for source in ("philly_spf", "cleveland_nowcast", "atlanta_gdpnow", "eurostat"):
+        assert _initial_backfill(versions, source) == set()
+    assert {p for _k, p, _o in _initial_backfill(versions, "alfred")} == {"2019-12"}
+
+
+def test_period_deleted_then_published_again_is_not_new_history(archive):
+    alfred_fetch(
+        archive,
+        [
+            o("2008-08-01", "1", "2008-09-16"),
+            o("2008-09-01", "2", "2008-10-16", "2008-11-10"),
+            o("2008-10-01", "3", "2008-11-19"),
+            o("2008-09-01", "2.1", "2008-12-16"),
+        ],
+    )
+    rows = rows_for(build(archive), "2008-09")
+    assert [r["status"] for r in rows] == ["ok", "withdrawn", "ok"]
+    assert not any(r["initial_backfill"] for r in rows)
+
+
+def _panel(archive, name, columns, at):
+    """A FRED-MD file from {mnemonic: {period: value}}."""
+    periods = sorted({p for c in columns.values() for p in c})
+    lines = ["sasdate," + ",".join(columns), "Transform:" + ",5" * len(columns)]
+    for p in periods:
+        cells = ",".join(str(c.get(p, "")) for c in columns.values())
+        lines.append(f"{int(p[5:])}/1/{p[:4]},{cells}")
+    csv = "\n".join(lines) + "\n"
+    archive.put(FetchResult("fredmd", name, "vintage", csv.encode(), "t", at, "ok"))
+
+
+FREDMD_CAT = load_catalog(
+    [],
+    generated=[
+        entry("us_fredmd_indpro", "fredmd", "md:INDPRO", release=None),
+        entry("us_fredmd_unrate", "fredmd", "md:UNRATE", release=None),
+    ],
+)
+
+
+def test_whole_first_fredmd_file_is_backfill(archive):
+    # newest file fetched first, as in a first load: the first *vintage* counts, not the fetch
+    ip = {"1959-01": 21.9616, "1959-02": 22.3917, "2026-08": 102.80}
+    _panel(
+        archive,
+        "2026-10-md.csv",
+        {
+            "INDPRO": {**ip, "1959-02": 22.4, "2026-09": 102.5},
+            "UNRATE": {"1959-01": 6.0, "2026-09": 4.4},  # a column the first file did not have
+        },
+        utc(2026, 12, 5, 10, 0),
+    )
+    _panel(archive, "2026-09-md.csv", {"INDPRO": ip}, utc(2026, 12, 5, 10, 1))
+    rows = build(archive, source="fredmd", cat=FREDMD_CAT).table.to_pylist()
+    got = {
+        (r["provider_key"], r["period"], r["vintage_label"]): r["initial_backfill"] for r in rows
+    }
+    assert got == {
+        ("md:INDPRO", "1959-01", "2026-09"): True,
+        ("md:INDPRO", "1959-02", "2026-09"): True,
+        ("md:INDPRO", "2026-08", "2026-09"): True,  # its latest month too: a revised value or not
+        ("md:INDPRO", "1959-02", "2026-10"): False,  # a revision
+        ("md:INDPRO", "2026-09", "2026-10"): False,  # the first print
+        ("md:UNRATE", "1959-01", "2026-10"): True,
+        ("md:UNRATE", "2026-09", "2026-10"): True,
+    }
+
+
+def test_history_added_by_a_later_fredmd_file_is_backfill(archive):
+    _panel(archive, "2026-08-md.csv", {"INDPRO": {"1960-01": 1, "2026-07": 2}}, utc(2026, 12, 1))
+    later = {"1959-12": 0.9, "1960-01": 1, "2026-07": 2, "2026-08": 3}
+    _panel(archive, "2026-09-md.csv", {"INDPRO": later}, utc(2026, 12, 2))
+    flags = _flags(build(archive, source="fredmd", cat=FREDMD_CAT))
+    assert flags == {"1960-01": True, "2026-07": True, "1959-12": True, "2026-08": False}
+
+
+def test_captures_are_tier_c_never_flagged(archive):
+    capture(archive, {"2026-08": 2.0, "2026-09": 2.1}, utc(2026, 10, 2))
+    capture(archive, {"2026-07": 1.9, "2026-08": 2.0, "2026-09": 2.1}, utc(2026, 11, 2))
+    assert not any(_flags(build(archive, source="eurostat")).values())
+
+
 def test_independent_documents_keep_a_late_earlier_release():
     from macro_data.build import _union_first_seen, _Version
 

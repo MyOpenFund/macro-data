@@ -19,6 +19,9 @@
   time, it took current reads back to its own month.
 - `read.first_release` no longer returns the revision of a period first seen in a tier-C capture:
   that period was published before we captured it and has no first print from that provider.
+- `initial_backfill` also marks history a vintage source adds later (US payrolls 1939–1950 in the
+  vintage of 1961-11-04) and the whole first FRED-MD/QD file of a series, so `read.first_release`
+  no longer returns them as first prints. New periods after the latest known one stay first prints.
 - `build` of a release calendar reports its findings (`calendar_no_mapped_event`,
   `superseded_bad_payload`), which were dropped; the step's status and the daily verdict do not
   change.
