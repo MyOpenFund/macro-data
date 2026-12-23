@@ -35,12 +35,13 @@ from __future__ import annotations
 import bisect
 import re
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pyarrow as pa
+import pyarrow.compute as pc
 from open_data_store.contracts.rules import conform
 
 from macro_data.adapters.base import RAW_OBS_SCHEMA, Adapter, ParseError
@@ -100,6 +101,7 @@ VINTAGE_DATED = frozenset(
 # Sources whose fetches are independent dated documents (one release each), not full histories:
 # no append-only horizon (a release archived late is still its own first print) and no dedup of
 # an unchanged value (each release is its own row), so a late document only adds rows.
+CHUNK_ROWS = 100_000  # built rows held as Python objects before they become a table
 INDEPENDENT_DOCUMENTS = frozenset({"eurostat_releases"})
 # Sources whose archive request key is the provider key (one fetch per provider series).
 REQUEST_IS_KEY = frozenset({"alfred", "ecb_rtd"})
@@ -123,7 +125,7 @@ class BuildResult:
     findings: list[Finding] = field(default_factory=list)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class _Version:
     """One provider value version of one period, before dedup and dating."""
 
@@ -144,11 +146,14 @@ class _Version:
     observed_at: datetime | None = None  # when a market value was measured (curves)
 
 
-def _groups(archive: RawArchive, source_code: str) -> list[tuple[str, list[FetchResult]]]:
-    """Complete fetches, as (fetch_id, pages), ordered by first fetched_at."""
+def _groups(
+    archive: RawArchive, source_code: str
+) -> list[tuple[str, list[FetchResult], list[str]]]:
+    """Fetches, as (fetch_id, pages, page refs), ordered by first fetched_at. The pages come
+    without their payload: the whole archive of a source does not fit in memory."""
     kinds = VINTAGE_KINDS.get(source_code, DEFAULT_KINDS)
     groups: dict[tuple[str, str], list[tuple[str, FetchResult]]] = defaultdict(list)
-    found = [x for kind in kinds for x in archive.iter(source_code, kind=kind)]
+    found = [x for kind in kinds for x in archive.iter_headers(source_code, kind=kind)]
     for ref, r in found:
         gid = r.request.get("fetch_group", ref)
         groups[(r.request_key, gid)].append((ref, r))
@@ -161,9 +166,9 @@ def _groups(archive: RawArchive, source_code: str) -> list[tuple[str, list[Fetch
                 p[0],
             )
         )
-        out.append((pages[0][0], [p[1] for p in pages], pages))
-    out.sort(key=lambda g: (g[2][0][1].fetched_at, g[0]))
-    return [(fid, rs) for fid, rs, _ in out]
+        out.append((pages[0][0], [p[1] for p in pages], [p[0] for p in pages]))
+    out.sort(key=lambda g: (g[1][0].fetched_at, g[0]))
+    return out
 
 
 def _window_start(page: FetchResult) -> date | None:
@@ -304,7 +309,7 @@ def _alfred_versions(
 
 
 def _union_first_seen(
-    per_fetch: list[dict[tuple[str, str], list[_Version]]],
+    per_fetch: Iterable[dict[tuple[str, str], list[_Version]]],
     findings: list[Finding],
     append_only: bool = True,
 ) -> dict[tuple[str, str], list[_Version]]:
@@ -351,8 +356,90 @@ def _is_revised_file(name: str) -> bool:
     return "rev" in re.split(r"[^a-z]+", name.lower())
 
 
+class _Packed:
+    """The value columns of a parsed table in a few bytes per row: a constant column (often all
+    null) kept once, text as dictionary codes. FRED-MD/QD's history is 33 million cells."""
+
+    COLUMNS = (
+        "provider_key",
+        "period",
+        "period_start",
+        "frequency",
+        "value",
+        "status",
+        "curve_id",
+        "tenor_months",
+        "observed_at",
+    )
+
+    def __init__(self, table: pa.Table) -> None:
+        self.constant: dict[str, object] = {}
+        kept = {}
+        for name in self.COLUMNS:
+            column = table[name].combine_chunks()
+            distinct = pc.unique(column)
+            if len(distinct) <= 1:
+                self.constant[name] = distinct[0].as_py() if len(distinct) else None
+            else:
+                kept[name] = (
+                    column.dictionary_encode() if pa.types.is_string(column.type) else column
+                )
+        self.num_rows = table.num_rows
+        self.kept = kept
+
+    def rows(self) -> Iterator[dict]:
+        columns = {
+            name: _decoded(c) if isinstance(c, pa.DictionaryArray) else c.to_pylist()
+            for name, c in self.kept.items()
+        }
+        names = list(columns)
+        if not names:
+            yield from (dict(self.constant) for _ in range(self.num_rows))
+            return
+        for values in zip(*columns.values(), strict=True):
+            yield {**self.constant, **dict(zip(names, values, strict=True))}
+
+
+def _decoded(column: pa.DictionaryArray) -> list:
+    words = column.dictionary.to_pylist()  # one object per distinct text, shared by its rows
+    return [None if i is None else words[i] for i in column.indices.to_pylist()]
+
+
+def _by_month(table: pa.Table) -> Iterator[tuple[tuple[str, str | None], pa.Table]]:
+    """((panel, vintage month), rows). FRED-MD and FRED-QD publish the same months: one snapshot
+    per panel (``md:``, ``qd:``). A capture has no month and no panel."""
+    if not table.num_rows:
+        return
+    for label in pc.unique(table["vintage_label"]).to_pylist():
+        if label is None:
+            yield ("", None), table.filter(pc.is_null(table["vintage_label"]))
+            continue
+        rows = table.filter(pc.equal(table["vintage_label"], label))
+        for panel in sorted(
+            {k.partition(":")[0] for k in pc.unique(rows["provider_key"]).to_pylist()}
+        ):
+            yield (panel, label), rows.filter(pc.starts_with(rows["provider_key"], panel + ":"))
+
+
+def _cells(
+    packs: Sequence[_Packed], fid: str, findings: list[Finding]
+) -> dict[str, dict[str, dict]]:
+    """{provider key: {period: row}} of one snapshot."""
+    out: dict[str, dict[str, dict]] = defaultdict(dict)
+    for pack in packs:
+        for r in pack.rows():
+            slot = out[r["provider_key"]]
+            have = slot.get(r["period"])
+            if have is not None and have["value"] != r["value"]:
+                findings.append(
+                    Finding("duplicate_vintage_member", r["provider_key"], f"{fid} {r['period']}")
+                )
+            slot[r["period"]] = r
+    return out
+
+
 def _snapshot_versions(
-    groups: list[tuple[str, list[FetchResult], pa.Table]],
+    groups: Iterable[tuple[str, list[FetchResult], Iterable[pa.Table]]],
     source_code: str,
     findings: list[Finding],
     scope_of=lambda r: r.request_key,
@@ -372,30 +459,22 @@ def _snapshot_versions(
     file already published, then a newer month archived late (its month over before the revised
     fetch), leaves published rows this build no longer makes. They stay the latest until a vintage
     changes those cells, and ``verify`` reports them as an error.
+
+    Only changes are kept: a value repeated by the next snapshots makes no row.
     """
     out: dict[tuple[str, str], list[_Version]] = defaultdict(list)
     seen_labels: set[tuple[str, str]] = set()  # (panel, month)
     snaps = []
     dated: list[tuple[str, str, datetime]] = []  # (panel, month, known at) of every vintage file
     repeats: dict[int, tuple[str, str]] = {}  # snapshot index → (panel, month) of a revised file
-    for fid, pages, table in groups:  # groups come in fetch order
+    for fid, pages, tables in groups:  # groups come in fetch order
         fetched = pages[0].fetched_at
-        # FRED-MD and FRED-QD publish the same months: one snapshot per panel (``md:``, ``qd:``)
-        by_month: dict[tuple[str, str | None], dict[str, dict[str, dict]]] = defaultdict(
-            lambda: defaultdict(dict)
-        )
-        for r in table.to_pylist():
-            label = r["vintage_label"]
-            panel = "" if label is None else r["provider_key"].partition(":")[0]
-            slot = by_month[(panel, label)][r["provider_key"]]
-            have = slot.get(r["period"])
-            if have is not None and have["value"] != r["value"]:
-                findings.append(
-                    Finding("duplicate_vintage_member", r["provider_key"], f"{fid} {r['period']}")
-                )
-            slot[r["period"]] = r
+        by_month: dict[tuple[str, str | None], list[_Packed]] = defaultdict(list)
+        for table in tables:
+            for month, rows in _by_month(table):
+                by_month[month].append(_Packed(rows))
         revised = _is_revised_file(pages[0].request_key)
-        for month, keys in sorted(by_month.items(), key=lambda kv: (kv[0][1] or "", kv[0][0])):
+        for month, packs in sorted(by_month.items(), key=lambda kv: (kv[0][1] or "", kv[0][0])):
             label = month[1]
             if label is None:
                 known = None
@@ -412,7 +491,9 @@ def _snapshot_versions(
                 if not revised:
                     seen_labels.add(month)
             scope = scope_of(pages[0])
-            snaps.append(((at, fetched, fid, label or ""), fid, fetched, label, keys, known, scope))
+            snaps.append(
+                ((at, fetched, fid, label or ""), fid, fetched, label, packs, known, scope)
+            )
     left_out = set()
     for i, (panel, label) in repeats.items():
         (at, *_), fid, *_ = snaps[i]
@@ -428,8 +509,8 @@ def _snapshot_versions(
     # missing from a later snapshot of the same scope is withdrawn, never one of another scope.
     previous: dict[tuple[str, str], dict[str, dict]] = {}
     last_capture: dict[tuple[str, str], datetime] = {}
-    for order, fid, fetched, label, keys, known, scope in snaps:
-        for key, periods in keys.items():
+    for order, fid, fetched, label, packs, known, scope in snaps:
+        for key, periods in _cells(packs, fid, findings).items():
             window = last_capture.get((scope, key))
             common = dict(
                 fetch_id=fid,
@@ -440,7 +521,10 @@ def _snapshot_versions(
                 window_start=window,
             )
             for period, r in periods.items():
-                out[(key, period)].append(
+                have = out[(key, period)]
+                if have and (have[-1].value, have[-1].status) == (r["value"], r["status"]):
+                    continue
+                have.append(
                     _Version(
                         period=period,
                         period_start=r["period_start"],
@@ -518,6 +602,32 @@ def _initial_backfill(
     return out
 
 
+def _read(
+    adapter: Adapter,
+    archive: RawArchive,
+    source_code: str,
+    pages: Sequence[FetchResult],
+    refs: Sequence[str],
+) -> tuple[list[pa.Table], list[Finding]]:
+    """Tables of one fetch (one per file for a zip of vintage files), and the corrections its
+    documents state: a release corrected in place gives no value, its original being lost."""
+    members = getattr(adapter, "parse_members", None)
+    parse_flags = getattr(adapter, "parse_flags", None)
+    # a source whose listing pages also carry values reads them through ``observations``
+    values_of = getattr(adapter, "observations", adapter.parse)
+    tables: list[tuple[date | None, pa.Table]] = []
+    flags: list[Finding] = []
+    for header, ref in zip(pages, refs, strict=True):
+        page = archive.get(ref)
+        start = _window_start(header) if "window" in header.request else None
+        tables += [(start, t) for t in (members(page) if members else [values_of(page)])]
+        for f in parse_flags(page).to_pylist() if parse_flags else ():
+            flags.append(Finding(f["flag"], f["release_code"], f["detail"] or ""))
+    if source_code == "alfred" and int(pages[0].request.get("windows", "1")) > 1:
+        return [stitch_windows(tables)], flags
+    return [t for _, t in tables], flags
+
+
 def build_observations(
     archive: RawArchive,
     catalog: Catalog,
@@ -548,70 +658,63 @@ def build_observations(
     tier_b_since = dict(tier_b_since or {})
     findings: list[Finding] = []
     adapter = adapters[source_code]
-    # a source whose listing pages also carry values reads them through ``observations``
-    values_of = getattr(adapter, "observations", adapter.parse)
 
-    parsed: list[tuple[str, list[FetchResult], pa.Table]] = []
     unknown: set[str] = set()
-    groups = _groups(archive, source_code)
     # A broken or incomplete answer is superseded by a later good, complete fetch of the same
     # request (the archive is immutable); the newest answer of a request failing to parse fails
     # the build: a format change never yields a partial table.
     good_after: dict[str, datetime] = {}
-    attempts = []
-    for fid, pages in groups:
-        key = pages[0].request_key
-        if source_code in REQUEST_IS_KEY and key not in catalog.keys_for(source_code):
-            if key not in unknown:
-                unknown.add(key)
-                findings.append(Finding("unknown_series", key, f"{source_code}:{key}"))
-            continue
-        if not _complete(pages):
-            attempts.append((fid, pages, None, "incomplete_fetch"))
-            continue
-        try:
-            if source_code == "alfred" and int(pages[0].request.get("windows", "1")) > 1:
-                table = stitch_windows([(_window_start(p), values_of(p)) for p in pages])
-            else:
-                table = pa.concat_tables([values_of(p) for p in pages])
-            flags = getattr(adapter, "parse_flags", None)
-            for p in pages if flags else ():
-                for f in flags(p).to_pylist():
-                    # a release corrected in place: its values are not emitted (original lost)
-                    findings.append(Finding(f["flag"], f["release_code"], f["detail"] or ""))
-        except ParseError as exc:
-            attempts.append((fid, pages, None, exc))
-            continue
-        attempts.append((fid, pages, table, None))
-        good_after[key] = max(good_after.get(key, pages[0].fetched_at), pages[0].fetched_at)
-    for fid, pages, table, problem in attempts:
-        key = pages[0].request_key
-        if problem is None:
-            parsed.append((fid, pages, table))
-            continue
-        superseded = key in good_after and good_after[key] > pages[0].fetched_at
-        if problem == "incomplete_fetch":
-            if not superseded:
-                findings.append(Finding("incomplete_fetch", key, fid))
-        elif superseded:
-            findings.append(Finding("superseded_bad_payload", key, f"{fid}: {problem}"))
-        elif source_code in INDEPENDENT_DOCUMENTS and any(
-            g > pages[0].fetched_at for g in good_after.values()
-        ):
-            # one release document among many, chosen by a guessed type: report, do not block
-            findings.append(Finding("unreadable_release", key, f"{fid}: {problem}"))
-        else:
-            raise problem
+    problems: list[tuple[str, FetchResult, ParseError | None]] = []  # None: incomplete
+
+    def answers() -> Iterator[tuple[str, list[FetchResult], list[pa.Table]]]:
+        """Readable, complete fetches in fetch order, one in memory at a time."""
+        for fid, pages, refs in _groups(archive, source_code):
+            key = pages[0].request_key
+            if source_code in REQUEST_IS_KEY and key not in catalog.keys_for(source_code):
+                if key not in unknown:
+                    unknown.add(key)
+                    findings.append(Finding("unknown_series", key, f"{source_code}:{key}"))
+                continue
+            if not _complete(pages):
+                problems.append((fid, pages[0], None))
+                continue
+            try:
+                tables, flagged = _read(adapter, archive, source_code, pages, refs)
+            except ParseError as exc:
+                problems.append((fid, pages[0], exc))
+                continue
+            # a listing captured every day states the same corrections every day: once is enough
+            findings.extend(f for f in flagged if f not in findings)
+            good_after[key] = max(good_after.get(key, pages[0].fetched_at), pages[0].fetched_at)
+            yield fid, pages, tables
 
     if source_code in VINTAGE_DATED:
         versions = _union_first_seen(
-            [_alfred_versions(fid, pages, t, source_code) for fid, pages, t in parsed],
+            (
+                _alfred_versions(fid, pages, pa.concat_tables(t), source_code)
+                for fid, pages, t in answers()
+            ),
             findings,
             append_only=source_code not in INDEPENDENT_DOCUMENTS,
         )
     else:
         scope_of = getattr(adapter, "snapshot_scope", lambda r: r.request_key)
-        versions = _snapshot_versions(parsed, source_code, findings, scope_of)
+        versions = _snapshot_versions(answers(), source_code, findings, scope_of)
+    for fid, page, problem in problems:
+        key = page.request_key
+        superseded = key in good_after and good_after[key] > page.fetched_at
+        if problem is None:
+            if not superseded:
+                findings.append(Finding("incomplete_fetch", key, fid))
+        elif superseded:
+            findings.append(Finding("superseded_bad_payload", key, f"{fid}: {problem}"))
+        elif source_code in INDEPENDENT_DOCUMENTS and any(
+            g > page.fetched_at for g in good_after.values()
+        ):
+            # one release document among many, chosen by a guessed type: report, do not block
+            findings.append(Finding("unreadable_release", key, f"{fid}: {problem}"))
+        else:
+            raise problem
     first_capture: dict[str, datetime] = {}
     for (key, _period), vs in versions.items():
         for v in vs:
@@ -623,8 +726,14 @@ def build_observations(
         load_corrections() if corrections is None else corrections, source_code
     )
     applied: set[tuple[str, date]] = set()  # corrections that changed at least one row
-    rows = []
-    for (key, period), vs in sorted(versions.items()):
+    vintage_days = _vintage_days(corrected, versions, catalog, source_code)
+    rows: list[dict] = []
+    chunks: list[pa.Table] = []
+    for key, period in sorted(versions):
+        vs = versions.pop((key, period))
+        if len(rows) >= CHUNK_ROWS:
+            chunks.append(pa.Table.from_pylist(rows, schema=MACRO_OBSERVATIONS.schema))
+            rows = []
         try:
             entry = catalog.provider_series(source_code, key)
         except KeyError:
@@ -754,35 +863,51 @@ def build_observations(
                     "date_correction_id": None if provider_time is None else fix.id,
                 }
             )
-    findings += _unmatched_corrections(corrected, applied, versions, catalog, source_code)
-    rows.sort(key=lambda r: (r["provider_key"], r["valid_date"], r["known_at"]))
-    table = pa.Table.from_pylist(rows, schema=MACRO_OBSERVATIONS.schema)
+    findings += _unmatched_corrections(corrected, applied, vintage_days)
+    chunks.append(pa.Table.from_pylist(rows, schema=MACRO_OBSERVATIONS.schema))
+    table = pa.concat_tables(chunks).sort_by(
+        [(c, "ascending") for c in ("provider_key", "valid_date", "known_at")]
+    )
     if table.num_rows:
         table = conform(MACRO_OBSERVATIONS, table, now=now)
     return BuildResult(table, findings)
 
 
-def _unmatched_corrections(
+def _vintage_days(
     corrected: Mapping[tuple[str, date], DateCorrection],
-    applied: set[tuple[str, date]],
     versions: Mapping[tuple[str, str], list[_Version]],
     catalog: Catalog,
     source_code: str,
-) -> list[Finding]:
-    """Corrections that changed no row although the archive covers their day: the provider moved,
-    dropped or emptied that vintage, or the entry is wrong. A series not archived, or not that
-    far, is fine."""
-    days: dict[str, set[date]] = defaultdict(set)
-    for (key, _period), vs in versions.items():
+) -> dict[str, tuple[date, date]]:
+    """First and last vintage day archived for each series that has corrections."""
+    wanted = {sid for sid, _ in corrected}
+    out: dict[str, tuple[date, date]] = {}
+    for (key, _period), vs in versions.items() if wanted else ():
         try:
             sid = catalog.provider_series(source_code, key).series_id
         except KeyError:
             continue
-        days[sid] |= {v.vintage_day for v in vs if v.vintage_day is not None}
+        days = [v.vintage_day for v in vs if v.vintage_day is not None]
+        if sid in wanted and days:
+            low, high = out.get(sid, (days[0], days[0]))
+            out[sid] = min(low, *days), max(high, *days)
+    return out
+
+
+def _unmatched_corrections(
+    corrected: Mapping[tuple[str, date], DateCorrection],
+    applied: set[tuple[str, date]],
+    vintage_days: Mapping[str, tuple[date, date]],
+) -> list[Finding]:
+    """Corrections that changed no row although the archive covers their day: the provider moved,
+    dropped or emptied that vintage, or the entry is wrong. A series not archived, or not that
+    far, is fine."""
     return [
         Finding("date_correction_unmatched", sid, f"{c.id}: no row dated {day} to correct")
         for (sid, day), c in sorted(corrected.items())
-        if (sid, day) not in applied and days[sid] and min(days[sid]) <= day <= max(days[sid])
+        if (sid, day) not in applied
+        and sid in vintage_days
+        and vintage_days[sid][0] <= day <= vintage_days[sid][1]
     ]
 
 

@@ -5,6 +5,10 @@ Layout under the root::
     <source_code>/<request_key segment>/<kind>/<fetched_at %Y%m%dT%H%M%SZ>-<sha256[:12]>.bin
                                                                                     .json (sidecar)
 
+An answer identical to the newest one of the same request is not stored twice: its sidecar alone is
+written and names the payload it repeats (``payload_file``). The sidecar matters: a capture source
+proves that a value was absent by the capture before it.
+
 Files are written atomically and never overwritten: a name that exists must hold identical
 bytes. Request parameters are stored in the sidecar with any key value replaced by
 ``<redacted>``. The root comes from ``MACRO_DATA_ARCHIVE`` and must not sit inside a git work tree.
@@ -146,7 +150,8 @@ class RawArchive:
         _check_not_in_git(self.root)
 
     def put(self, r: FetchResult) -> str:
-        """Archive one fetch; returns its reference (path of the payload, relative to root)."""
+        """Archive one fetch; returns its reference (relative to root; the payload has that path
+        unless it repeats the newest one of the same request)."""
         digest = hashlib.sha256(r.payload).hexdigest()
         directory = self.root / _segment(r.source_code) / _segment(r.request_key) / r.kind
         directory.mkdir(parents=True, exist_ok=True)
@@ -161,21 +166,55 @@ class RawArchive:
             "request": dict(r.request),
             "payload_sha256": digest,
         }
-        _publish(directory / f"{stem}.bin", r.payload)  # payload first
+        repeated = self._repeats(directory, r, digest)
+        if repeated is None:
+            _publish(directory / f"{stem}.bin", r.payload)  # payload first
+        elif repeated != f"{stem}.bin":
+            sidecar["payload_file"] = repeated
         _publish(directory / f"{stem}.json", json.dumps(sidecar, sort_keys=True, indent=2).encode())
         return (directory / f"{stem}.bin").relative_to(self.root).as_posix()
 
+    def _repeats(self, directory: Path, r: FetchResult, digest: str) -> str | None:
+        """File holding the payload of the newest fetch of this request before ``r``, when it is
+        the same payload (names sort by fetch time)."""
+        stamp = r.fetched_at.strftime(_TS_FORMAT)
+        for sidecar in sorted(directory.glob("*.json"), reverse=True):
+            if sidecar.name[: len(stamp)] > stamp:
+                continue
+            meta = json.loads(sidecar.read_text())
+            if meta["request_key"] != r.request_key:
+                continue  # case-collision neighbour
+            name = meta.get("payload_file", f"{sidecar.stem}.bin")
+            if meta["payload_sha256"] != digest:
+                return None
+            path = directory / name  # a damaged or missing file is never pointed at
+            return name if path.exists() and path.read_bytes() == r.payload else None
+        return None
+
     def get(self, ref: str) -> FetchResult:
-        path = (self.root / ref).resolve()
-        if not path.is_relative_to(self.root.resolve()):
-            raise ArchiveError(f"reference outside the archive: {ref}")
-        meta = json.loads(path.with_suffix(".json").read_text())
+        """One archived fetch, its payload checked against the recorded hash."""
+        meta, path = self._meta(ref)
         try:
-            payload = path.read_bytes()
+            payload = (path.parent / meta.get("payload_file", path.name)).read_bytes()
         except FileNotFoundError:
             raise ArchiveError(f"corrupted archive: payload missing for {ref}") from None
         if hashlib.sha256(payload).hexdigest() != meta["payload_sha256"]:
             raise ArchiveError(f"corrupted archive: payload sha256 mismatch for {ref}")
+        return self._result(meta, payload)
+
+    def payload_ref(self, ref: str) -> str:
+        """Path (relative to root) of the file that holds the payload of ``ref``."""
+        name = self._meta(ref)[0].get("payload_file")
+        return ref if name is None else f"{ref.rsplit('/', 1)[0]}/{name}"
+
+    def _meta(self, ref: str) -> tuple[dict, Path]:
+        path = (self.root / ref).resolve()
+        if not path.is_relative_to(self.root.resolve()):
+            raise ArchiveError(f"reference outside the archive: {ref}")
+        return json.loads(path.with_suffix(".json").read_text()), path
+
+    @staticmethod
+    def _result(meta: dict, payload: bytes) -> FetchResult:
         return FetchResult(
             source_code=meta["source_code"],
             request_key=meta["request_key"],
@@ -203,6 +242,18 @@ class RawArchive:
         glob = f"*/{_segment(kind)}/*.json" if kind else "*/*/*.json"
         for _, ref in self._entries(self.root / _segment(source_code), glob):
             yield ref, self.get(ref)
+
+    def iter_headers(
+        self, source_code: str, kind: str | None = None, request_key: str | None = None
+    ) -> Iterator[tuple[str, FetchResult]]:
+        """As ``iter`` (of one request with ``request_key``) without reading the payloads, which
+        are left empty: ``get(ref)`` returns one in full. A long archive does not fit in memory."""
+        key = _segment(request_key) if request_key else "*"
+        glob = f"{key}/{_segment(kind) if kind else '*'}/*.json"
+        for _, ref in self._entries(self.root / _segment(source_code), glob):
+            r = self._result(self._meta(ref)[0], b"")
+            if request_key is None or r.request_key == request_key:
+                yield ref, r
 
     def history(
         self, source_code: str, request_key: str, kind: str

@@ -299,9 +299,23 @@ class FredMdAdapter:
             raise ParseError(f"unknown FRED-MD kind {result.kind!r}")
         if _is_appendix(result.request_key):  # archived before the index listing skipped them
             return RAW_OBS_SCHEMA.empty_table()
-        rows = []
+        return pa.concat_tables(self.parse_members(result))
+
+    def parse_members(self, result: FetchResult) -> Iterator[pa.Table]:
+        """One table per vintage file of the payload, one at a time: a history zip holds hundreds
+        of files of about 90,000 cells each."""
+        if _is_appendix(result.request_key):
+            yield RAW_OBS_SCHEMA.empty_table()
+            return
+        found = False
         for name, payload in _members(result):
-            rows.extend(_parse_csv(name, payload, result.request_key))
-        if not rows:
+            rows = _parse_csv(name, payload, result.request_key)
+            found = found or bool(rows)
+            yield pa.Table.from_pylist(rows, schema=RAW_OBS_SCHEMA)
+        if not found:
             raise ParseError(f"{result.request_key}: no observation")
-        return pa.Table.from_pylist(rows, schema=RAW_OBS_SCHEMA)
+
+    def check(self, result: FetchResult) -> None:
+        """``ParseError`` when a vintage file cannot be read; keeps nothing in memory."""
+        for _ in self.parse_members(result):
+            pass
