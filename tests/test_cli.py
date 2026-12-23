@@ -110,6 +110,24 @@ def test_daily_wiring(monkeypatch, tmp_path, capsys):
     assert skipped[0]["findings"][0]["code"] == "skipped"
 
 
+def test_daily_uses_the_exemptions_of_the_catalogue(monkeypatch, tmp_path, capsys):
+    from macro_data import daily
+
+    _daily_env(monkeypatch, tmp_path)
+    monkeypatch.setenv("MACRO_DATA_ADAPTERS", "")
+    got = {}
+
+    def spy(now, **kw):
+        got.update(kw)
+        return daily.DailyReport(started_at=now)
+
+    monkeypatch.setattr(daily, "run_daily", spy)
+    main(["daily"])
+    assert got["exemption"]("ea_unemployment_rate").until.isoformat() == "2028-01-01"
+    assert got["exemption"]("ea_hicp_yoy") is None and got["exemption"]("not_catalogued") is None
+    capsys.readouterr()
+
+
 def test_daily_check(monkeypatch, tmp_path, capsys):
     _daily_env(monkeypatch, tmp_path)
     monkeypatch.delenv("FRED_API_KEY", raising=False)

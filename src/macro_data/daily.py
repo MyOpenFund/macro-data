@@ -32,6 +32,7 @@ import httpx
 
 from macro_data import __version__
 from macro_data.build import Finding
+from macro_data.catalog import ReleaseCheckExemption
 from macro_data.pipeline import DEGRADING, StepResult
 from macro_data.redact import scrub, scrub_findings
 
@@ -73,6 +74,8 @@ class DailyReport:
     steps: list[StepResult] = field(default_factory=list)
     expected_releases: list[dict] = field(default_factory=list)
     missing_releases: list[dict] = field(default_factory=list)
+    # Without a first print, as the catalogue says they would be (``release_check_exemption``).
+    exempted_releases: list[dict] = field(default_factory=list)
     # Anchors of the next run: a dry run anchors nothing; ``releases_checked_until`` is set only
     # when the releases were read; ``announced`` when the outcome reached ntfy or needed not.
     recorded: bool = True
@@ -96,6 +99,7 @@ class DailyReport:
             "steps": [s.to_dict() for s in self.steps],
             "expected_releases": self.expected_releases,
             "missing_releases": self.missing_releases,
+            "exempted_releases": self.exempted_releases,
         }
 
 
@@ -128,10 +132,13 @@ def is_first_print_round(release_id: str, rnd: str) -> bool:
 
 
 def missing_releases(
-    expected: Sequence[dict], first_print_days: Callable[[str], set[date]]
-) -> list[dict]:
-    """Expected releases none of whose series has a first print on the release's (UTC) day."""
-    missing = []
+    expected: Sequence[dict],
+    first_print_days: Callable[[str], set[date]],
+    exemption: Callable[[str], ReleaseCheckExemption | None] = lambda sid: None,
+) -> tuple[list[dict], list[dict]]:
+    """(missing, exempted): the expected releases none of whose series has a first print on the
+    release's (UTC) day. Exempted: each of its series has an exemption still running that day."""
+    missing, exempted = [], []
     for rel in expected:
         series = [s for s in rel["series_ids"] if s]
         if not series:
@@ -139,9 +146,15 @@ def missing_releases(
         if not is_first_print_round(rel["release_id"], rel["round"]):
             continue  # a revision round (GDP second/third, final HICP) brings no first print
         day = datetime.fromisoformat(rel["at"]).astimezone(UTC).date()
-        if not any(day in first_print_days(s) for s in series):
+        if any(day in first_print_days(s) for s in series):
+            continue
+        running = {s: ex for s in series if (ex := exemption(s)) is not None and day < ex.until}
+        if len(running) == len(set(series)):
+            why = "; ".join(f"{s} until {ex.until}: {ex.reason}" for s, ex in running.items())
+            exempted.append({**rel, "exemption": why})
+        else:
             missing.append(rel)
-    return missing
+    return missing, exempted
 
 
 def verdict(
@@ -209,6 +222,7 @@ def run_daily(
     surprises: Callable[[date], list[StepResult]],
     releases: Callable[[], list[dict]],
     first_print_days: Callable[[str], set[date]],
+    exemption: Callable[[str], ReleaseCheckExemption | None] = lambda sid: None,
     sources: Sequence[str] = DAILY_SOURCES,
     surprise_days: int = SURPRISE_DAYS,
     reports_dir: Path | str | None = None,
@@ -264,7 +278,9 @@ def run_daily(
     if rows is not None:
         try:
             report.expected_releases = expected_releases(rows, since, now)
-            report.missing_releases = missing_releases(report.expected_releases, first_print_days)
+            report.missing_releases, report.exempted_releases = missing_releases(
+                report.expected_releases, first_print_days, exemption
+            )
             report.releases_checked_since = since
             report.releases_checked_until = now
         except Exception as exc:  # noqa: BLE001

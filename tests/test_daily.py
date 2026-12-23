@@ -1,8 +1,10 @@
+import json
 from datetime import UTC, date, datetime, timedelta
 
 import httpx
 
 from macro_data.build import Finding
+from macro_data.catalog import load_catalog
 from macro_data.daily import expected_releases, missing_releases, notify, run_daily
 from macro_data.pipeline import StepResult
 
@@ -81,7 +83,7 @@ def test_expected_window_is_last_24_hours():
     future = dict(CPI, released_at=None, scheduled_at=utc(2026, 12, 12, 13, 30))
     got = expected_releases([CPI, old, future], utc(2026, 12, 10, 5, 45), NOW)
     assert [g["at"] for g in got] == [CPI["released_at"].isoformat()]
-    assert missing_releases(got, lambda s: set()) == got
+    assert missing_releases(got, lambda s: set()) == (got, [])
 
 
 def test_notify_on_degraded_only():
@@ -175,8 +177,69 @@ def test_revision_rounds_are_not_checked_for_a_first_print():
     ea_flash = dict(gdp, release_id="eurostat.gdp", round="flash", series_ids="ea_gdp_qoq")
     hicp_flash = dict(hicp_final, round="flash")
     got = expected_releases([gdp, hicp_final, ea_flash, hicp_flash], utc(2026, 12, 10), NOW)
-    missing = missing_releases(got, lambda s: set())
+    missing, _ = missing_releases(got, lambda s: set())
     assert [(m["release_id"], m["round"]) for m in missing] == [("eurostat.hicp", "flash")]
+
+
+def _unemployment(day, series="ea_unemployment_rate"):
+    return {
+        "release_id": "eurostat.unemployment",
+        "round": "single",
+        "valid_date": day,
+        "released_at": datetime(day.year, day.month, day.day, 10, tzinfo=UTC),
+        "series_ids": series,
+    }
+
+
+def _daily_on(day, release, tmp=None):
+    exemptions = load_catalog().entries
+    now = datetime(day.year, day.month, day.day, 12, tzinfo=UTC)
+    return run_daily(
+        now,
+        run_step=lambda s: [StepResult(s)],
+        publish_store=lambda: StepResult("publish store"),
+        surprises=lambda since: [StepResult("surprises")],
+        releases=lambda: [release],
+        first_print_days=lambda sid: set(),
+        exemption=lambda sid: exemptions[sid].release_check_exemption,
+        sources=(),
+        reports_dir=tmp,
+        ntfy_url="",
+    )
+
+
+def test_exempted_release_is_reported_but_not_missing(tmp_path):
+    day = date(2027, 12, 31)
+    r = _daily_on(day, _unemployment(day), tmp_path)
+    assert r.status == "ok" and r.missing_releases == []
+    (e,) = json.loads(next(tmp_path.glob("daily-*.json")).read_text())["exempted_releases"]
+    assert e["release_id"] == "eurostat.unemployment"
+    assert "2028-01-01" in e["exemption"] and "ea_unemployment_rate" in e["exemption"]
+
+
+def test_exemption_ends_on_its_date():
+    day = date(2028, 1, 1)
+    r = _daily_on(day, _unemployment(day))
+    assert r.status == "degraded" and r.exempted_releases == []
+
+
+def test_exemption_is_judged_on_the_day_of_the_release_not_of_the_run(tmp_path):
+    before = _daily_on(date(2027, 12, 29), _unemployment(date(2027, 12, 1)), tmp_path)
+    assert before.expected_releases == []  # anchors the next run
+    caught_up = _daily_on(date(2028, 1, 3), _unemployment(date(2027, 12, 30)), tmp_path)
+    assert caught_up.status == "ok" and len(caught_up.exempted_releases) == 1
+
+
+def test_exemption_day_is_utc():
+    # 00:30 on 1 January in Frankfurt is still 31 December in UTC, the day first prints use
+    release = dict(_unemployment(date(2028, 1, 1)), released_at=utc(2027, 12, 31, 23, 30))
+    assert len(_daily_on(date(2028, 1, 1), release).exempted_releases) == 1
+
+
+def test_exemption_covers_its_series_only():
+    day = date(2027, 6, 1)
+    r = _daily_on(day, _unemployment(day, "ea_ip_index,ea_unemployment_rate"))
+    assert r.status == "degraded" and len(r.missing_releases) == 1
 
 
 def test_old_degrading_findings_are_not_degraded_again(tmp_path):
