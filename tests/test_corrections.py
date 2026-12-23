@@ -1,5 +1,6 @@
 """Corrected dates: the packaged file, the build, the reads and the permanent check."""
 
+import dataclasses
 import json
 import warnings
 from collections import Counter
@@ -62,6 +63,10 @@ def test_packaged_list():
         ("ea_hicp_yoy", date(2015, 7, 15), utc(2015, 7, 16, 9)),
         ("ea_unemployment_rate", date(2020, 4, 29), utc(2020, 4, 30, 9)),
         ("ea_gdp_real", date(2019, 3, 6), utc(2019, 3, 7, 10)),
+        # 11:00 Luxembourg before 2015 too, whatever the news feed says
+        ("ea_gdp_real", date(2010, 9, 1), utc(2010, 9, 2, 9)),
+        ("ea_hicp_yoy", date(2009, 1, 14), utc(2009, 1, 15, 10)),
+        ("ea_unemployment_rate", date(2005, 11, 30), utc(2005, 12, 1, 10)),
         ("ea_gdp_real", date(2007, 1, 10), utc(2007, 2, 7, 22, 59, 59)),
         ("ea_esi", date(2005, 6, 1), utc(2005, 6, 30, 21, 59, 59)),
         ("us_pce_core_price_index", date(2026, 1, 22), utc(2026, 1, 22, 15)),
@@ -99,6 +104,7 @@ def entry_text(**kw):
         (entry_text(vintage_day="2020-01-01T00:00:00"), "vintage_day"),
         (entry_text(reason=None), "fields"),
         (entry_text(series_ids="[]"), "empty"),
+        (entry_text(periods="[]"), "periods"),
         (entry_text() * 2, "duplicate id"),
         (entry_text() + entry_text(id='"b"'), "already corrected"),
     ],
@@ -147,6 +153,20 @@ def test_a_correction_never_makes_a_value_known_earlier(archive):  # noqa: F811
     three_vintages(archive)
     early = build(archive, corrections=[fix(date(2026, 11, 13), utc(2026, 11, 1))])
     assert early.table.equals(build(archive, corrections=[]).table)
+    # an entry that changes nothing is reported
+    assert "date_correction_unmatched" in [f.code for f in early.findings]
+
+
+def test_a_correction_can_name_its_periods(archive):  # noqa: F811
+    three_vintages(archive)
+    one = dataclasses.replace(fix(date(2026, 11, 13), utc(2026, 11, 14, 15)), periods=("2026-10",))
+    rows = build(archive, corrections=[one]).table.to_pylist()
+    assert [r["period"] for r in rows if r["date_correction_id"]] == ["2026-10"]
+    # the two H.15 days also hold the yields of the day before, dated right
+    assert {c.periods for c in ALL if c.id.startswith("us-h15")} == {
+        ("2015-04-01",),
+        ("2015-04-02",),
+    }
 
 
 def test_correction_without_its_vintage_is_reported(archive):  # noqa: F811

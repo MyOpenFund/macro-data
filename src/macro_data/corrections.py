@@ -1,7 +1,8 @@
 """Corrected dates: vintages a provider dated before their values were published.
 
 ``calendar/date_corrections.toml`` lists every case with its reason and its evidence. The build
-gives the listed vintage of the listed series the corrected ``known_at`` and says so on the row:
+gives the listed vintage of the listed series (of the listed ``periods`` only, when the entry names
+some: the vintage also holds values dated right) the corrected ``known_at`` and says so on the row:
 ``known_at_basis = corrected``, ``known_at_provider`` (the time the row would have had) and
 ``date_correction_id`` (the entry). No other row changes. ``read.date_corrections`` returns the
 list, and ``docs/DATA_ISSUES.md`` is generated from it:
@@ -32,6 +33,7 @@ _FIELDS = {
     "reason",
     "evidence_url",
 }
+_OPTIONAL = {"periods"}
 
 
 @dataclass(frozen=True)
@@ -44,6 +46,7 @@ class DateCorrection:
     certainty: str  # proven: the value was published later; precaution: it may have been
     reason: str
     evidence_url: str
+    periods: tuple[str, ...] = ()  # period labels; empty = every period of the vintage
 
 
 def load_corrections(path: Path | None = None) -> tuple[DateCorrection, ...]:
@@ -57,8 +60,8 @@ def load_corrections(path: Path | None = None) -> tuple[DateCorrection, ...]:
     owned: set[tuple[str, str, date]] = set()
     for d in tomllib.loads(raw).get("correction", []):
         what = f"date correction {d.get('id')!r}"
-        if set(d) != _FIELDS:
-            raise ValueError(f"{what}: fields must be exactly {sorted(_FIELDS)}")
+        if not _FIELDS <= set(d) <= _FIELDS | _OPTIONAL:
+            raise ValueError(f"{what}: fields must be {sorted(_FIELDS)}, optional: periods")
         if d["id"] in ids:
             raise ValueError(f"{what}: duplicate id")
         ids.add(d["id"])
@@ -71,13 +74,22 @@ def load_corrections(path: Path | None = None) -> tuple[DateCorrection, ...]:
             raise ValueError(f"{what}: known_at must carry its UTC offset")
         if not d["series_ids"] or not d["reason"] or not d["evidence_url"]:
             raise ValueError(f"{what}: series_ids, reason and evidence_url must not be empty")
+        if "periods" in d and not d["periods"]:
+            raise ValueError(f"{what}: periods must not be empty; leave it out for all")
         for sid in d["series_ids"]:
             k = (d["source_code"], sid, d["vintage_day"])
             if k in owned:
                 raise ValueError(f"{what}: {sid} {d['vintage_day']} is already corrected")
             owned.add(k)
         out.append(
-            DateCorrection(**{**d, "series_ids": tuple(d["series_ids"]), "known_at": _utc(at)})
+            DateCorrection(
+                **{
+                    **d,
+                    "series_ids": tuple(d["series_ids"]),
+                    "periods": tuple(d.get("periods", ())),
+                    "known_at": _utc(at),
+                }
+            )
         )
     return tuple(out)
 
@@ -114,6 +126,14 @@ would have had, `date_correction_id` names the entry below. `read.series_asof`,
 - **proven**: the value was published after the provider's date.
 - **precaution**: an official release came the next morning and the values cannot tell whether the
   provider already had it. The later time is used: a few hours late is safe, early is not.
+
+A correction applies to everything the provider filed under that date, unless the reason names one
+day or month: a revision filed with it moves too, since it cannot be told apart. In the table,
+21:59 and 22:59 UTC are the end of the day in Europe.
+
+`macro-data acceptance` and the daily job compare the first value of each period with the official
+Eurostat release (`known_before_release`), so a new case is reported when it concerns a first
+value. A revision dated too early is not detected.
 """
 
 _LIMITS = """
@@ -121,7 +141,8 @@ _LIMITS = """
 
 - **Euro-area unemployment, GDP level, sentiment and revised inflation** come from the ECB
   Real-Time Database until the end of 2027. It has about eight vintages a year, so a value often
-  arrives days or weeks after its publication, never before.
+  arrives days or weeks after its publication. Its dates were compared one by one with the
+  releases in December 2026: the cases above are the only ones found.
 - **Euro-area core inflation and GDP growth** have their first published values since 2015 but no
   dated revisions: their full history is tier C, refused unless `allow_tier_c=True`.
 - **Eurostat releases corrected in place** (inflation of January 2015 and January 2026, GDP of

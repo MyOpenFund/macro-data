@@ -8,7 +8,7 @@ id = "ecb-hicp-yoy-2006-08-30"
 source_code = "ecb_rtd"
 series_ids = ["ea_hicp_yoy"]
 vintage_day = 2006-08-30
-known_at = 2006-08-31T09:00:00+02:00
+known_at = 2006-08-31T11:00:00+02:00
 certainty = "proven"
 reason = "The ECB vintage already holds the HICP figures Eurostat published the next morning."
 evidence_url = "https://ec.europa.eu/eurostat/product?code=2-31082006-ap"
@@ -18,7 +18,7 @@ id = "ecb-hicp-yoy-2009-01-14"
 source_code = "ecb_rtd"
 series_ids = ["ea_hicp_yoy"]
 vintage_day = 2009-01-14
-known_at = 2009-01-15T10:00:00+01:00
+known_at = 2009-01-15T11:00:00+01:00
 certainty = "proven"
 reason = "The ECB vintage already holds the HICP figures Eurostat published the next morning."
 evidence_url = "https://ec.europa.eu/eurostat/product?code=2-15012009-ap"
@@ -68,7 +68,7 @@ id = "ecb-unemployment-rate-2005-11-30"
 source_code = "ecb_rtd"
 series_ids = ["ea_unemployment_rate"]
 vintage_day = 2005-11-30
-known_at = 2005-12-01T10:00:00+01:00
+known_at = 2005-12-01T11:00:00+01:00
 certainty = "precaution"
 reason = "Eurostat published unemployment the next morning; the values cannot tell whether the ECB vintage already held them."
 evidence_url = "https://ec.europa.eu/eurostat/product?code=3-01122005-ap"
@@ -118,7 +118,7 @@ id = "ecb-gdp-real-2008-12-03"
 source_code = "ecb_rtd"
 series_ids = ["ea_gdp_real"]
 vintage_day = 2008-12-03
-known_at = 2008-12-04T10:00:00+01:00
+known_at = 2008-12-04T11:00:00+01:00
 certainty = "precaution"
 reason = "Eurostat published GDP the next morning; the values cannot tell whether the ECB vintage already held them."
 evidence_url = "https://ec.europa.eu/eurostat/product?code=2-04122008-ap_0"
@@ -128,7 +128,7 @@ id = "ecb-gdp-real-2009-03-04"
 source_code = "ecb_rtd"
 series_ids = ["ea_gdp_real"]
 vintage_day = 2009-03-04
-known_at = 2009-03-05T10:00:00+01:00
+known_at = 2009-03-05T11:00:00+01:00
 certainty = "precaution"
 reason = "Eurostat published GDP the next morning; the values cannot tell whether the ECB vintage already held them."
 evidence_url = "https://ec.europa.eu/eurostat/product?code=2-05032009-ap"
@@ -138,7 +138,7 @@ id = "ecb-gdp-real-2009-12-02"
 source_code = "ecb_rtd"
 series_ids = ["ea_gdp_real"]
 vintage_day = 2009-12-02
-known_at = 2009-12-03T10:00:00+01:00
+known_at = 2009-12-03T11:00:00+01:00
 certainty = "precaution"
 reason = "Eurostat published GDP the next morning; the values cannot tell whether the ECB vintage already held them."
 evidence_url = "https://ec.europa.eu/eurostat/product?code=2-03122009-bp"
@@ -148,7 +148,7 @@ id = "ecb-gdp-real-2010-03-03"
 source_code = "ecb_rtd"
 series_ids = ["ea_gdp_real"]
 vintage_day = 2010-03-03
-known_at = 2010-03-04T10:00:00+01:00
+known_at = 2010-03-04T11:00:00+01:00
 certainty = "precaution"
 reason = "Eurostat published GDP the next morning; the values cannot tell whether the ECB vintage already held them."
 evidence_url = "https://ec.europa.eu/eurostat/product?code=2-04032010-ap"
@@ -158,7 +158,7 @@ id = "ecb-gdp-real-2010-09-01"
 source_code = "ecb_rtd"
 series_ids = ["ea_gdp_real"]
 vintage_day = 2010-09-01
-known_at = 2010-09-02T09:00:00+02:00
+known_at = 2010-09-02T11:00:00+02:00
 certainty = "precaution"
 reason = "Eurostat published GDP the next morning; the values cannot tell whether the ECB vintage already held them."
 evidence_url = "https://ec.europa.eu/eurostat/product?code=2-02092010-bp"
@@ -168,7 +168,7 @@ id = "ecb-gdp-real-2010-12-01"
 source_code = "ecb_rtd"
 series_ids = ["ea_gdp_real"]
 vintage_day = 2010-12-01
-known_at = 2010-12-02T10:00:00+01:00
+known_at = 2010-12-02T11:00:00+01:00
 certainty = "precaution"
 reason = "Eurostat published GDP the next morning; the values cannot tell whether the ECB vintage already held them."
 evidence_url = "https://ec.europa.eu/eurostat/product?code=2-02122010-bp"
@@ -178,7 +178,7 @@ id = "ecb-gdp-real-2011-03-02"
 source_code = "ecb_rtd"
 series_ids = ["ea_gdp_real"]
 vintage_day = 2011-03-02
-known_at = 2011-03-03T10:00:00+01:00
+known_at = 2011-03-03T11:00:00+01:00
 certainty = "precaution"
 reason = "Eurostat published GDP the next morning; the values cannot tell whether the ECB vintage already held them."
 evidence_url = "https://ec.europa.eu/eurostat/product?code=2-03032011-bp"
@@ -188,7 +188,7 @@ id = "ecb-gdp-real-2012-06-05"
 source_code = "ecb_rtd"
 series_ids = ["ea_gdp_real"]
 vintage_day = 2012-06-05
-known_at = 2012-06-06T09:00:00+02:00
+known_at = 2012-06-06T11:00:00+02:00
 certainty = "precaution"
 reason = "Eurostat published GDP the next morning; the values cannot tell whether the ECB vintage already held them."
 evidence_url = "https://ec.europa.eu/eurostat/product?code=2-06062012-ap"
@@ -198,7 +198,7 @@ id = "ecb-gdp-real-2012-09-05"
 source_code = "ecb_rtd"
 series_ids = ["ea_gdp_real"]
 vintage_day = 2012-09-05
-known_at = 2012-09-06T09:00:00+02:00
+known_at = 2012-09-06T11:00:00+02:00
 certainty = "precaution"
 reason = "Eurostat published GDP the next morning; the values cannot tell whether the ECB vintage already held them."
 evidence_url = "https://ec.europa.eu/eurostat/product?code=2-06092012-ap"
@@ -208,7 +208,7 @@ id = "ecb-gdp-real-2012-12-05"
 source_code = "ecb_rtd"
 series_ids = ["ea_gdp_real"]
 vintage_day = 2012-12-05
-known_at = 2012-12-06T10:00:00+01:00
+known_at = 2012-12-06T11:00:00+01:00
 certainty = "precaution"
 reason = "Eurostat published GDP the next morning; the values cannot tell whether the ECB vintage already held them."
 evidence_url = "https://ec.europa.eu/eurostat/product?code=2-06122012-ap"
@@ -320,7 +320,7 @@ series_ids = ["ea_esi"]
 vintage_day = 2005-05-03
 known_at = 2005-05-31T23:59:59+02:00
 certainty = "proven"
-reason = "The ECB vintage holds the May 2005 sentiment indicator, published by the Commission on 31 May."
+reason = "The ECB vintage holds the May 2005 sentiment indicator, published by the Commission on 31 May. What was filed with it moves too."
 evidence_url = "https://ec.europa.eu/commission/presscorner/api/documents?reference=IP/05/635&language=en"
 
 [[correction]]
@@ -330,7 +330,7 @@ series_ids = ["ea_esi"]
 vintage_day = 2005-06-01
 known_at = 2005-06-30T23:59:59+02:00
 certainty = "proven"
-reason = "The ECB vintage holds the June 2005 sentiment indicator, published by the Commission on 30 June."
+reason = "The ECB vintage holds the June 2005 sentiment indicator, published by the Commission on 30 June. What was filed with it moves too."
 evidence_url = "https://ec.europa.eu/commission/presscorner/api/documents?reference=IP/05/818&language=en"
 
 [[correction]]
@@ -382,8 +382,9 @@ series_ids = [
 vintage_day = 2015-04-01
 known_at = 2015-04-02T16:30:00-04:00
 certainty = "proven"
-reason = "ALFRED dates these yields the day they were observed; the Federal Reserve publishes them the next business day."
+reason = "ALFRED dates these yields the day they were observed; the Federal Reserve publishes them the next business day. Only the yields of that day move."
 evidence_url = "https://www.federalreserve.gov/releases/h15/"
+periods = ["2015-04-01"]
 
 [[correction]]
 id = "us-h15-2015-04-02"
@@ -404,5 +405,6 @@ series_ids = [
 vintage_day = 2015-04-02
 known_at = 2015-04-03T16:30:00-04:00
 certainty = "proven"
-reason = "ALFRED dates these yields the day they were observed; the Federal Reserve publishes them the next business day."
+reason = "ALFRED dates these yields the day they were observed; the Federal Reserve publishes them the next business day. Only the yields of that day move."
 evidence_url = "https://www.federalreserve.gov/releases/h15/"
+periods = ["2015-04-02"]

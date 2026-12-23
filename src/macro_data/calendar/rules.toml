@@ -85,8 +85,10 @@ provider = "eurostat"
 release = "*"  # every euro indicator release
 local_time = "11:00"
 tz = "Europe/Luxembourg"
-effective_from = 2010-01-01
-source_url = "https://ec.europa.eu/eurostat/news/release-calendar"
+# Press corner copies carry 11:00 from July 2004 (STAT/05/60, STAT/06/113, STAT/08/132). The news
+# feed says 10:00 in winter and 09:00 in summer before November 2014: a fault of the feed.
+effective_from = 2005-01-01
+source_url = "https://ec.europa.eu/commission/presscorner/api/documents?reference=STAT/05/60&language=en"
 
 # Curves (spec §17 B1, fact check 2026-12-20). The day passed is the OBSERVATION day; the value is
 # published offset_bdays business days later at local_time. No curve value exists before our first

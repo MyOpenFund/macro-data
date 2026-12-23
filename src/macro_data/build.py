@@ -618,7 +618,7 @@ def build_observations(
     corrected = index_corrections(
         load_corrections() if corrections is None else corrections, source_code
     )
-    findings += _unmatched_corrections(corrected, versions, catalog, source_code)
+    applied: set[tuple[str, date]] = set()  # corrections that changed at least one row
     rows = []
     for (key, period), vs in sorted(versions.items()):
         try:
@@ -710,7 +710,10 @@ def build_observations(
                         )
             fix = corrected.get((entry.series_id, v.vintage_day)) if corrected else None
             provider_time = None
+            if fix is not None and fix.periods and period not in fix.periods:
+                fix = None
             if fix is not None and known.at < fix.known_at:
+                applied.add((entry.series_id, v.vintage_day))
                 provider_time = known.at
                 known = KnownAt(fix.known_at, "published", "corrected")
             if last_known is not None and known.at <= last_known:
@@ -747,6 +750,7 @@ def build_observations(
                     "date_correction_id": None if provider_time is None else fix.id,
                 }
             )
+    findings += _unmatched_corrections(corrected, applied, versions, catalog, source_code)
     rows.sort(key=lambda r: (r["provider_key"], r["valid_date"], r["known_at"]))
     table = pa.Table.from_pylist(rows, schema=MACRO_OBSERVATIONS.schema)
     if table.num_rows:
@@ -756,12 +760,14 @@ def build_observations(
 
 def _unmatched_corrections(
     corrected: Mapping[tuple[str, date], DateCorrection],
+    applied: set[tuple[str, date]],
     versions: Mapping[tuple[str, str], list[_Version]],
     catalog: Catalog,
     source_code: str,
 ) -> list[Finding]:
-    """Corrections whose vintage the archive should hold and does not: the provider moved or
-    dropped it, so the entry needs a look. A series not archived, or not that far, is fine."""
+    """Corrections that changed no row although the archive covers their day: the provider moved,
+    dropped or emptied that vintage, or the entry is wrong. A series not archived, or not that
+    far, is fine."""
     days: dict[str, set[date]] = defaultdict(set)
     for (key, _period), vs in versions.items():
         try:
@@ -770,9 +776,9 @@ def _unmatched_corrections(
             continue
         days[sid] |= {v.vintage_day for v in vs if v.vintage_day is not None}
     return [
-        Finding("date_correction_unmatched", sid, f"{c.id}: no vintage dated {day}")
+        Finding("date_correction_unmatched", sid, f"{c.id}: no row dated {day} to correct")
         for (sid, day), c in sorted(corrected.items())
-        if days[sid] and min(days[sid]) <= day <= max(days[sid]) and day not in days[sid]
+        if (sid, day) not in applied and days[sid] and min(days[sid]) <= day <= max(days[sid])
     ]
 
 

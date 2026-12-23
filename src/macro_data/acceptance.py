@@ -181,7 +181,8 @@ def early_values(
 
 
 def check_known_before_release(early: Sequence[tuple[str, str, str]]) -> Check:
-    """6. No value dated before its official release, beyond the corrected ones."""
+    """6. No first value of a period dated before its official release, beyond the corrected ones.
+    A revision dated too early is not seen: the releases give first values only."""
     shown = "; ".join(f"{s} {p}: {d}" for s, p, d in early[:3])
     return Check("known_before_release", not early, f"{len(early)} value(s) early. {shown}".strip())
 
