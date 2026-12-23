@@ -29,7 +29,7 @@ from open_data_store.writer.batch import write_batch
 from macro_data import RULE_VERSION
 from macro_data.adapters.base import Adapter, FetchRequest, MissingKeyError, ParseError
 from macro_data.adapters.fredmd import generated_entries_all
-from macro_data.archive import FetchResult, RawArchive
+from macro_data.archive import ArchiveError, FetchResult, RawArchive
 from macro_data.build import (
     CALENDAR_SOURCES,
     BuildResult,
@@ -232,7 +232,7 @@ def _known_vintages(
             if r.request.get("fetch_group") == group
             for d in adapter.parse(archive.get(ref))["vintage_day"].to_pylist()
         }
-    except ParseError:
+    except (ParseError, ArchiveError):  # unreadable, or a payload file is lost: fetched again
         return None
     if not dates or at.date() <= max(dates) + timedelta(days=settle_days):
         return None

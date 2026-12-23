@@ -13,9 +13,12 @@
   days after a vintage, and in full every 30 days; `fetch --source alfred --full` fetches
   everything). Other sources: an answer identical to the previous one is recorded without storing
   its payload again. The report counts the series left `unchanged`.
-- The build reads the archive one answer at a time and keeps only changes: the memory it needs no
-  longer grows with the number of captures, and the FRED-MD/QD history zips can be built. The rows
-  are the same.
+- The build reads the archive one answer at a time and keeps only changes: a new capture adds
+  little to the memory it needs, and the whole FRED-MD/QD history (1999 to 2026, 1.1 million rows)
+  is built under 1 GB. The rows are the same. A corrigendum stated by several captures of a listing
+  is reported once.
+- Older versions cannot read an archive that holds such short records: do not go back to one with
+  the same archive.
 - NAS compose: the catalogue password goes through `PGPASSWORD`, no longer inside the catalogue
   string; reports redact it too.
 - **Corrected dates, visible to users.** 42 entries of `calendar/date_corrections.toml` give the

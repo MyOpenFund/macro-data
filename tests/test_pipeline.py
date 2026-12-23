@@ -522,6 +522,13 @@ def test_an_unreadable_archived_fetch_does_not_stand_for_today(archive):
     assert _new(archive, now=_days_later(1)).counts == {"fetched": 2, "unchanged": 3}
 
 
+def test_a_lost_payload_file_is_fetched_again(archive):
+    _new(archive, now=_days_later(0))
+    for path in (archive.root / "alfred" / KEYS[0] / "observations").glob("*.bin"):
+        path.unlink()
+    assert _new(archive, now=_days_later(1)).counts == {"fetched": 2, "unchanged": 3}
+
+
 def test_a_refused_key_stops_the_fetch_of_new_vintages(archive):
     from macro_data.pipeline import fetch_new_vintages
 
