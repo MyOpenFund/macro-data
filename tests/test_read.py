@@ -493,6 +493,8 @@ def test_first_release_and_matrix_warn_when_withheld(tmp_path):
         obs("GDPC1", Q3, 100.0, utc(2026, 11, 2), tier="C"),
         obs("GDPC1", Q3, 101.0, utc(2026, 11, 20)),
         obs("GDPC1", Q4, 99.0, utc(2026, 11, 2), tier="C"),
+        # captured as withdrawn: nothing to withhold
+        obs("GDPC1", date(2009, 1, 1), None, utc(2026, 11, 2), tier="C", status="withdrawn"),
     ]
     span = (date(2026, 1, 1), date(2026, 12, 31))
     with make_store(tmp_path, "s", rows) as store:

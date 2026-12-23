@@ -201,7 +201,7 @@ def _warn_withheld(series_id: str, periods: set[date], why: str) -> None:
 
 def _tier_c_periods(store, seg: dict, until: date) -> set[date]:
     """Periods started by ``until`` that a provider series holds as tier C, whenever captured (a
-    capture is made after the history it carries), as ``allow_tier_c`` returns them; no value is
+    capture is made after the history it carries), a withdrawn capture excepted; no value is
     read."""
     t = store.read_asof(
         MACRO_OBSERVATIONS.table_name,
@@ -385,7 +385,7 @@ def _first_releases(
         if d not in first or r["known_at"] <= first[d]["known_at"]:
             first[d] = r
     rows = [*revision, *first_source]
-    captured = {r["valid_date"] for r in rows if r["pit_tier"] == "C"}
+    captured = set(_first_captures([r for r in rows if r["pit_tier"] == "C"]))
     backfilled = {r["valid_date"] for r in rows if r["initial_backfill"]}
     return first, captured - set(first) - backfilled
 
@@ -401,7 +401,8 @@ def vintage_matrix(
     rows = [r for r in everything if r["pit_tier"] != "C"]
     _warn_withheld(
         series_id,
-        {r["valid_date"] for r in everything} - {r["valid_date"] for r in rows},
+        set(_first_captures([r for r in everything if r["pit_tier"] == "C"]))
+        - {r["valid_date"] for r in rows},
         "held only as tier C (latest-only history): no vintage of them is known",
     )
     stamps: dict[date, datetime] = {}
