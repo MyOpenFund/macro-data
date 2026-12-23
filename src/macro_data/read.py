@@ -28,6 +28,8 @@ surprise whose ``known_at`` is after ``as_of``. Macro rules on top of it:
   known at ``as_of``, the earliest captured value is returned, labelled ``C``, with a
   ``TierCWarning``. Never for confirmatory backtests. A result that lacks periods held only as
   tier C says how many with a ``TierCWithheldWarning``.
+- **Corrected dates.** A vintage its provider dated before publication carries the corrected
+  ``known_at``; the row names the correction and a ``DateCorrectedWarning`` counts such rows.
 - **Withdrawn values.** A period whose latest version at ``as_of`` is withdrawn is absent from
   ``series_asof``.
 """
@@ -43,15 +45,18 @@ from zoneinfo import ZoneInfo
 import pyarrow as pa
 
 from macro_data.contracts import MACRO_OBSERVATIONS, MACRO_RELEASES, MACRO_SERIES
+from macro_data.corrections import load_corrections
 from macro_data.timing import DEFAULT_TZ, PROVIDER_TZ
 from macro_data.vocab import ESTIMATED_BASES, KNOWN_AT_BASES
 
 __all__ = [
+    "DateCorrectedWarning",
     "RuleVersionNotPublished",
     "SegmentDivergence",
     "TierCWarning",
     "TierCWithheldWarning",
     "catalog",
+    "date_corrections",
     "first_release",
     "known_at_kind_effective",
     "releases",
@@ -75,8 +80,25 @@ _SCHEMA = pa.schema(
         ("source_code", pa.string()),
         ("initial_backfill", pa.bool_()),
         ("observed_at", pa.timestamp("us", tz="UTC")),
+        ("known_at_provider", pa.timestamp("us", tz="UTC")),
+        ("date_correction_id", pa.string()),
     ],
     metadata=METADATA_BASIS,
+)
+
+
+_CORRECTIONS_SCHEMA = pa.schema(
+    [
+        ("series_id", pa.string()),
+        ("source_code", pa.string()),
+        ("vintage_day", pa.date32()),
+        ("periods", pa.string()),  # comma-separated labels; null: every period of the vintage
+        ("known_at", pa.timestamp("us", tz="UTC")),
+        ("certainty", pa.string()),
+        ("reason", pa.string()),
+        ("evidence_url", pa.string()),
+        ("date_correction_id", pa.string()),
+    ]
 )
 
 
@@ -94,6 +116,10 @@ class TierCWarning(UserWarning):
 
 class TierCWithheldWarning(UserWarning):
     """The result lacks periods the store holds only as tier C (latest-only history)."""
+
+
+class DateCorrectedWarning(UserWarning):
+    """The result holds rows whose provider date was too early and was corrected."""
 
 
 def known_at_kind_effective(basis: str) -> str:
@@ -200,6 +226,41 @@ def _warn_withheld(series_id: str, periods: set[date], why: str) -> None:
         )
 
 
+def _warn_corrected(series_id: str, rows: list[dict]) -> None:
+    n = sum(r["date_correction_id"] is not None for r in rows)
+    if n:
+        warnings.warn(
+            f"{series_id}: {n} value{'s' if n > 1 else ''} with a corrected date (the provider's "
+            "was too early); see date_correction_id, read.date_corrections() and "
+            "docs/DATA_ISSUES.md",
+            DateCorrectedWarning,
+            stacklevel=3,
+        )
+
+
+def date_corrections(series_id: str | None = None) -> pa.Table:
+    """The documented date corrections, of one series or of all: one row per entry and series,
+    with the provider's vintage day, the corrected time, the reason and the evidence."""
+    rows = [
+        {
+            "series_id": sid,
+            "source_code": c.source_code,
+            "vintage_day": c.vintage_day,
+            "periods": ",".join(c.periods) or None,
+            "known_at": c.known_at,
+            "certainty": c.certainty,
+            "reason": c.reason,
+            "evidence_url": c.evidence_url,
+            "date_correction_id": c.id,
+        }
+        for c in load_corrections()
+        for sid in c.series_ids
+        if series_id is None or sid == series_id
+    ]
+    rows.sort(key=lambda r: (r["series_id"], r["vintage_day"]))
+    return pa.Table.from_pylist(rows, schema=_CORRECTIONS_SCHEMA)
+
+
 def _tier_c_periods(store, seg: dict, until: date) -> set[date]:
     """Periods started by ``until`` that a provider series holds as tier C, whenever captured (a
     capture is made after the history it carries), a withdrawn capture excepted; no value is
@@ -242,6 +303,8 @@ def _table(rows: list[dict]) -> pa.Table:
                 "source_code": r["source_code"],
                 "initial_backfill": r["initial_backfill"],
                 "observed_at": r["observed_at"],
+                "known_at_provider": r["known_at_provider"],
+                "date_correction_id": r["date_correction_id"],
             }
             for r in rows
         ],
@@ -314,6 +377,7 @@ def series_asof(
             f"held only as tier C (latest-only history) by {seg['source_code']}:"
             f"{seg['provider_key']}; allow_tier_c=True returns them, not point-in-time",
         )
+    _warn_corrected(series_id, rows)
     return _table(rows)
 
 
@@ -370,6 +434,7 @@ def first_release(store, series_id: str, *, as_of: datetime | None = None) -> pa
         withheld,
         "first seen in a tier-C capture (latest-only history): their first release is unknown",
     )
+    _warn_corrected(series_id, list(first.values()))
     return _table(list(first.values()))
 
 
@@ -406,6 +471,7 @@ def vintage_matrix(
         - {r["valid_date"] for r in rows},
         "held only as tier C (latest-only history): no vintage of them is known",
     )
+    _warn_corrected(series_id, [r for r in rows if start <= _day(r) <= end])
     stamps: dict[date, datetime] = {}
     for r in rows:
         d = _day(r)

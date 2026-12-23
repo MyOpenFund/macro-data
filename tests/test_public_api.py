@@ -16,6 +16,7 @@ SIGNATURES = {
     read.catalog: "(store, *, as_of: 'datetime | None' = None, **filters) -> 'pa.Table'",
     read.surprises: "(store, *, series_id: 'str | None' = None, release_id: 'str | None' = None, "
     "method: 'str', as_of: 'datetime') -> 'pa.Table'",
+    read.date_corrections: "(series_id: 'str | None' = None) -> 'pa.Table'",
     contracts.contracts: "() -> 'list[Contract]'",
     sources.sources: "() -> 'list[SourceInfo]'",
     sources.source_info: "(code: 'str') -> 'SourceInfo'",
@@ -47,6 +48,7 @@ def test_public_api_contract():
     assert issubclass(read.TierCWarning, UserWarning)
     assert issubclass(read.TierCWithheldWarning, UserWarning)
     assert issubclass(read.RuleVersionNotPublished, UserWarning)
+    assert issubclass(read.DateCorrectedWarning, UserWarning)
     for name in (
         "MACRO_SERIES",
         "MACRO_OBSERVATIONS",
@@ -63,6 +65,7 @@ def test_public_api_contract():
         "REDISTRIBUTION",
         "FREQUENCIES",
         "SURPRISE_METHODS",
+        "EXPECTATION_FLAGS",
         "FETCH_STATUSES",
         "RELEASE_ROUNDS",
         "SOURCE_CODES",

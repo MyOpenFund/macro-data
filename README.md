@@ -8,6 +8,9 @@ into [open-data-store](https://github.com/MyOpenFund/open-data-store).
 
 Status: under construction (chantier 1). Nothing is released yet.
 
+**Before using a series, read [the known data issues](docs/DATA_ISSUES.md)**: dates corrected
+because the provider dated a value before its publication, and the limits of some histories.
+
 ## Principles
 
 - **Vintages, not only series.** Every value carries its reference period, the time it was

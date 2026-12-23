@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Corrected dates, visible to users.** 38 entries of `calendar/date_corrections.toml` give the
+  right time to vintages their provider dated before publication (ECB vintages of the eve of a
+  Eurostat release or filed under the wrong month, US PCE prices published at 10:00, H.15 yields of
+  1 and 2 April 2015). Each row says so (`known_at_basis = corrected`, `known_at_provider`,
+  `date_correction_id`), reads warn (`DateCorrectedWarning`), `read.date_corrections()` and
+  `docs/DATA_ISSUES.md` list them. Code that turns warnings into errors must filter it.
+- `macro-data acceptance` and the daily job report `known_before_release`: a value dated before
+  its official first release.
 - Three longer US series, each with first published values: `us_cpi_nsa_index` (`CPIAUCNS`, vintages
   from 1949), `us_retail_sales_sic` (`RETAIL`, 1966 to 2001, discontinued) and `us_ahe_production`
   (`AHETPI`, from 1999). They differ in definition from `us_cpi_sa_index`, `us_retail_sales` and
@@ -25,8 +33,9 @@
   must filter it: a read of the past starts to warn once a later capture holds more periods.
 - Treasury: the record id that real-yield entries carry (`DailyTreasuryRealYieldCurveRateDataId`)
   no longer fails the build of both curves.
-- Surprises: `naive` is now version 2. An unstable AR fit gives no row (`naive_unstable_fit`; the
-  May 2020 payrolls forecast was −200 million jobs), a month never published drops only the
+- Surprises: `naive` is now version 2. An unstable AR fit is published with
+  `expectation_flag = unstable_fit` (the May 2020 payrolls forecast was −200 million jobs) and
+  never enters the scale of the other surprises, a month never published drops only the
   regression rows it touches instead of restarting the window, and `surprise_std` uses the median
   absolute deviation of the last 5 years. Each row records `n_obs`, `p`, `root` and `scale_n`.
   Version 1 stays computable (`NAIVE_V1`).

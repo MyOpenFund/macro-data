@@ -215,6 +215,7 @@ _FETCH_KIND = {"alfred": "observations", "ecb_rtd": "history"}  # capture source
 _READ_WARNINGS = {
     "TierCWarning": "tier_c",
     "TierCWithheldWarning": "tier_c_withheld",
+    "DateCorrectedWarning": "date_corrected",
     "SegmentDivergence": "segment_divergence",
     "RuleVersionNotPublished": "rule_version_not_published",
 }

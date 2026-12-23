@@ -10,8 +10,9 @@
   - ``naive``: AR(p), p ≤ ``max_p`` by BIC, fitted on the transformed series of the vintage
     known just before the release, over a ``window_years`` window; one-step forecast. Skipped
     when that vintage does not end at the period before (finding ``naive_gap``). Version 2
-    (``NAIVE_V2``, the default): no row when the fitted AR is unstable (largest root at
-    ``max_root`` or above, finding ``naive_unstable_fit``), and a period never published drops
+    (``NAIVE_V2``, the default): when the fitted AR is unstable (largest root at ``max_root``
+    or above) the row says ``expectation_flag = unstable_fit``, so a user can keep or drop it,
+    and it never enters the scale of later surprises; a period never published drops
     only the regression rows and forecasts whose lags touch it, where version 1 restarts its
     window after it.
   - ``nowcast``: the last nowcast of the target period known before the release (Cleveland Fed
@@ -80,7 +81,7 @@ class MethodSpec:
 
 
 NAIVE_V1 = MethodSpec("naive", 1, {"max_p": 4, "window_years": 10})
-# ``root_tol``: a root of 1 up to rounding is refused whatever the linear algebra library.
+# ``root_tol``: a root of 1 up to rounding is flagged whatever the linear algebra library.
 NAIVE_V2 = MethodSpec(
     "naive",
     2,
@@ -296,14 +297,11 @@ def compute_surprises(
                 exp = _expected(
                     spec, sid, entry, start, released, kind, vint, nowcasts, survey, findings
                 )
-                if isinstance(exp, Finding):  # a refusal by design: said once, for its release
-                    if wanted_row:
-                        findings.append(exp)
-                    continue
                 if exp is None:
                     continue
                 expected, exp_known, exp_source, *used = exp
                 row_params = {**dict(spec.params), **(used[0] if used else {})}
+                flag = row_params.pop("flag", None)
                 if not exp_known < released:
                     raise ValueError(
                         f"{sid} {first['period']} {spec.method}: expectation known "
@@ -318,7 +316,8 @@ def compute_surprises(
                 else:
                     scale = _std_scale(past, released, min_history)
                 std = surprise / scale if scale else None
-                past.append((released, surprise))
+                if flag is None:  # an unstable forecast never sets the scale of the others
+                    past.append((released, surprise))
                 if not wanted_row:
                     continue
                 known = max([*inputs_known, exp_known])
@@ -348,6 +347,7 @@ def compute_surprises(
                         "method_version": spec.version,
                         "expectation_source": exp_source,
                         "expectation_known_at": exp_known,
+                        "expectation_flag": flag,
                         "params_json": json.dumps(
                             {**row_params, "min_history": min_history}, sort_keys=True
                         ),
@@ -490,8 +490,12 @@ def _naive_on_grid(spec, sid, entry, start, floor, kind, vintage, levels, findin
     if not math.isfinite(expected):  # a lag the forecast needs was never published
         findings.append(Finding("naive_gap", sid, start.isoformat()))
         return None
-    if fit.root >= spec.params["max_root"] - spec.params["root_tol"]:
-        return Finding("naive_unstable_fit", sid, f"{start} root={fit.root:.6f} p={fit.p}")
     known = max(vintage[d]["known_at"] for d in grid if d in vintage)
-    used = {"n_obs": fit.n_obs, "p": fit.p, "root": round(fit.root, 6)}
+    unstable = fit.root >= spec.params["max_root"] - spec.params["root_tol"]
+    used = {
+        "n_obs": fit.n_obs,
+        "p": fit.p,
+        "root": round(fit.root, 6),
+        "flag": "unstable_fit" if unstable else None,
+    }
     return expected, known, "ar_bic", used

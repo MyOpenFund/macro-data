@@ -13,6 +13,7 @@ KNOWN_AT_BASES = (
     "vintage_month_end",  # monthly vintage file: last day of the vintage month, 23:59:59 New York
     "fetch_time",  # our capture time (tier-B change with no matching release, catalogue rows)
     "backfill_fetch",  # first capture of a backfilled tier-C value
+    "corrected",  # the provider's date was too early: calendar/date_corrections.toml
 )
 # Bases that stand for a rule-based (estimated) time rather than an official one.
 ESTIMATED_BASES = ("release_rule", "date_end_of_day", "bulletin_date", "vintage_month_end")
@@ -21,6 +22,7 @@ OBS_STATUSES = ("ok", "provisional", "estimated", "withdrawn")
 REDISTRIBUTION = ("open", "restricted", "excluded")
 FREQUENCIES = ("D", "W", "M", "Q", "S", "A")  # S = semi-annual
 SURPRISE_METHODS = ("nowcast", "survey", "naive")
+EXPECTATION_FLAGS = ("unstable_fit",)  # the fitted model of a naive expectation diverges
 FETCH_STATUSES = ("ok", "empty", "not_found", "partial", "error")
 REVISION_RISKS = ("low", "normal")
 # Round of a release event within one reference period (US GDP advance/second/third, EA flashes).

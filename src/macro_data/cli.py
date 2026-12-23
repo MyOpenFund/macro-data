@@ -461,6 +461,22 @@ def cmd_daily(args, run_id: str) -> list[StepResult]:
         entry = packaged.entries.get(series_id)
         return entry.release_check_exemption if entry else None
 
+    def early_dates() -> StepResult:
+        from macro_data.acceptance import known_before_release
+
+        step = StepResult("known before release")
+        with Store.open(cfg) as store:
+            if store.is_published("macro_series_v1") and store.is_published(
+                "macro_observations_v1"
+            ):
+                step.findings = [
+                    Finding("known_before_release", sid, f"{period}: {detail}")
+                    for sid, period, detail in known_before_release(store)
+                ]
+        if step.findings:
+            step.worsen("degraded")
+        return step
+
     report = run_daily(
         datetime.now(UTC),
         run_step=run_step,
@@ -469,6 +485,7 @@ def cmd_daily(args, run_id: str) -> list[StepResult]:
         releases=releases,
         first_print_days=first_print_days,
         exemption=exemption,
+        early_dates=early_dates,
         sources=sources,
         reports_dir=os.environ.get(REPORTS_ENV),
         ntfy_url=os.environ.get(NTFY_ENV),

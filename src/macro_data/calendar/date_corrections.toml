@@ -1,0 +1,410 @@
+# Vintages whose provider date comes before the publication of their values, with the time that
+# replaces it. Read by macro_data.corrections; docs/DATA_ISSUES.md is generated from this file.
+# Found by comparing every source with official calendars and release feeds (December 2026).
+# Add a case only with its evidence. A correction never makes a value known earlier.
+
+[[correction]]
+id = "ecb-hicp-yoy-2006-08-30"
+source_code = "ecb_rtd"
+series_ids = ["ea_hicp_yoy"]
+vintage_day = 2006-08-30
+known_at = 2006-08-31T11:00:00+02:00
+certainty = "proven"
+reason = "The ECB vintage already holds the HICP figures Eurostat published the next morning."
+evidence_url = "https://ec.europa.eu/eurostat/product?code=2-31082006-ap"
+
+[[correction]]
+id = "ecb-hicp-yoy-2009-01-14"
+source_code = "ecb_rtd"
+series_ids = ["ea_hicp_yoy"]
+vintage_day = 2009-01-14
+known_at = 2009-01-15T11:00:00+01:00
+certainty = "proven"
+reason = "The ECB vintage already holds the HICP figures Eurostat published the next morning."
+evidence_url = "https://ec.europa.eu/eurostat/product?code=2-15012009-ap"
+
+[[correction]]
+id = "ecb-hicp-yoy-2015-07-15"
+source_code = "ecb_rtd"
+series_ids = ["ea_hicp_yoy"]
+vintage_day = 2015-07-15
+known_at = 2015-07-16T11:00:00+02:00
+certainty = "proven"
+reason = "The ECB vintage already holds the HICP figures Eurostat published the next morning."
+evidence_url = "https://ec.europa.eu/eurostat/product?code=2-16072015-bp"
+
+[[correction]]
+id = "ecb-hicp-yoy-2020-04-29"
+source_code = "ecb_rtd"
+series_ids = ["ea_hicp_yoy"]
+vintage_day = 2020-04-29
+known_at = 2020-04-30T11:00:00+02:00
+certainty = "proven"
+reason = "The ECB vintage already holds the HICP figures Eurostat published the next morning."
+evidence_url = "https://ec.europa.eu/eurostat/product?code=2-30042020-ap"
+
+[[correction]]
+id = "ecb-hicp-yoy-2024-10-16"
+source_code = "ecb_rtd"
+series_ids = ["ea_hicp_yoy"]
+vintage_day = 2024-10-16
+known_at = 2024-10-17T11:00:00+02:00
+certainty = "proven"
+reason = "The ECB vintage already holds the HICP figures Eurostat published the next morning."
+evidence_url = "https://ec.europa.eu/eurostat/product?code=2-17102024-ap"
+
+[[correction]]
+id = "ecb-hicp-yoy-2026-04-29"
+source_code = "ecb_rtd"
+series_ids = ["ea_hicp_yoy"]
+vintage_day = 2026-04-29
+known_at = 2026-04-30T11:00:00+02:00
+certainty = "proven"
+reason = "The ECB vintage already holds the HICP figures Eurostat published the next morning."
+evidence_url = "https://ec.europa.eu/eurostat/product?code=2-30042026-ap"
+
+[[correction]]
+id = "ecb-unemployment-rate-2005-11-30"
+source_code = "ecb_rtd"
+series_ids = ["ea_unemployment_rate"]
+vintage_day = 2005-11-30
+known_at = 2005-12-01T11:00:00+01:00
+certainty = "precaution"
+reason = "Eurostat published unemployment the next morning; the values cannot tell whether the ECB vintage already held them."
+evidence_url = "https://ec.europa.eu/eurostat/product?code=3-01122005-ap"
+
+[[correction]]
+id = "ecb-unemployment-rate-2015-06-02"
+source_code = "ecb_rtd"
+series_ids = ["ea_unemployment_rate"]
+vintage_day = 2015-06-02
+known_at = 2015-06-03T11:00:00+02:00
+certainty = "proven"
+reason = "The ECB vintage already holds the unemployment figures Eurostat published the next morning."
+evidence_url = "https://ec.europa.eu/eurostat/product?code=3-03062015-bp"
+
+[[correction]]
+id = "ecb-unemployment-rate-2020-04-29"
+source_code = "ecb_rtd"
+series_ids = ["ea_unemployment_rate"]
+vintage_day = 2020-04-29
+known_at = 2020-04-30T11:00:00+02:00
+certainty = "proven"
+reason = "The ECB vintage already holds the unemployment figures Eurostat published the next morning."
+evidence_url = "https://ec.europa.eu/eurostat/product?code=3-30042020-cp"
+
+[[correction]]
+id = "ecb-unemployment-rate-2025-10-29"
+source_code = "ecb_rtd"
+series_ids = ["ea_unemployment_rate"]
+vintage_day = 2025-10-29
+known_at = 2025-10-30T11:00:00+01:00
+certainty = "precaution"
+reason = "Eurostat published unemployment the next morning; the values cannot tell whether the ECB vintage already held them."
+evidence_url = "https://ec.europa.eu/eurostat/product?code=3-30102025-bp"
+
+[[correction]]
+id = "ecb-unemployment-rate-2026-04-29"
+source_code = "ecb_rtd"
+series_ids = ["ea_unemployment_rate"]
+vintage_day = 2026-04-29
+known_at = 2026-04-30T11:00:00+02:00
+certainty = "precaution"
+reason = "Eurostat published unemployment the next morning; the values cannot tell whether the ECB vintage already held them."
+evidence_url = "https://ec.europa.eu/eurostat/product?code=3-30042026-cp"
+
+[[correction]]
+id = "ecb-gdp-real-2008-12-03"
+source_code = "ecb_rtd"
+series_ids = ["ea_gdp_real"]
+vintage_day = 2008-12-03
+known_at = 2008-12-04T11:00:00+01:00
+certainty = "precaution"
+reason = "Eurostat published GDP the next morning; the values cannot tell whether the ECB vintage already held them."
+evidence_url = "https://ec.europa.eu/eurostat/product?code=2-04122008-ap_0"
+
+[[correction]]
+id = "ecb-gdp-real-2009-03-04"
+source_code = "ecb_rtd"
+series_ids = ["ea_gdp_real"]
+vintage_day = 2009-03-04
+known_at = 2009-03-05T11:00:00+01:00
+certainty = "precaution"
+reason = "Eurostat published GDP the next morning; the values cannot tell whether the ECB vintage already held them."
+evidence_url = "https://ec.europa.eu/eurostat/product?code=2-05032009-ap"
+
+[[correction]]
+id = "ecb-gdp-real-2009-12-02"
+source_code = "ecb_rtd"
+series_ids = ["ea_gdp_real"]
+vintage_day = 2009-12-02
+known_at = 2009-12-03T11:00:00+01:00
+certainty = "precaution"
+reason = "Eurostat published GDP the next morning; the values cannot tell whether the ECB vintage already held them."
+evidence_url = "https://ec.europa.eu/eurostat/product?code=2-03122009-bp"
+
+[[correction]]
+id = "ecb-gdp-real-2010-03-03"
+source_code = "ecb_rtd"
+series_ids = ["ea_gdp_real"]
+vintage_day = 2010-03-03
+known_at = 2010-03-04T11:00:00+01:00
+certainty = "precaution"
+reason = "Eurostat published GDP the next morning; the values cannot tell whether the ECB vintage already held them."
+evidence_url = "https://ec.europa.eu/eurostat/product?code=2-04032010-ap"
+
+[[correction]]
+id = "ecb-gdp-real-2010-09-01"
+source_code = "ecb_rtd"
+series_ids = ["ea_gdp_real"]
+vintage_day = 2010-09-01
+known_at = 2010-09-02T11:00:00+02:00
+certainty = "precaution"
+reason = "Eurostat published GDP the next morning; the values cannot tell whether the ECB vintage already held them."
+evidence_url = "https://ec.europa.eu/eurostat/product?code=2-02092010-bp"
+
+[[correction]]
+id = "ecb-gdp-real-2010-12-01"
+source_code = "ecb_rtd"
+series_ids = ["ea_gdp_real"]
+vintage_day = 2010-12-01
+known_at = 2010-12-02T11:00:00+01:00
+certainty = "precaution"
+reason = "Eurostat published GDP the next morning; the values cannot tell whether the ECB vintage already held them."
+evidence_url = "https://ec.europa.eu/eurostat/product?code=2-02122010-bp"
+
+[[correction]]
+id = "ecb-gdp-real-2011-03-02"
+source_code = "ecb_rtd"
+series_ids = ["ea_gdp_real"]
+vintage_day = 2011-03-02
+known_at = 2011-03-03T11:00:00+01:00
+certainty = "precaution"
+reason = "Eurostat published GDP the next morning; the values cannot tell whether the ECB vintage already held them."
+evidence_url = "https://ec.europa.eu/eurostat/product?code=2-03032011-bp"
+
+[[correction]]
+id = "ecb-gdp-real-2012-06-05"
+source_code = "ecb_rtd"
+series_ids = ["ea_gdp_real"]
+vintage_day = 2012-06-05
+known_at = 2012-06-06T11:00:00+02:00
+certainty = "precaution"
+reason = "Eurostat published GDP the next morning; the values cannot tell whether the ECB vintage already held them."
+evidence_url = "https://ec.europa.eu/eurostat/product?code=2-06062012-ap"
+
+[[correction]]
+id = "ecb-gdp-real-2012-09-05"
+source_code = "ecb_rtd"
+series_ids = ["ea_gdp_real"]
+vintage_day = 2012-09-05
+known_at = 2012-09-06T11:00:00+02:00
+certainty = "precaution"
+reason = "Eurostat published GDP the next morning; the values cannot tell whether the ECB vintage already held them."
+evidence_url = "https://ec.europa.eu/eurostat/product?code=2-06092012-ap"
+
+[[correction]]
+id = "ecb-gdp-real-2012-12-05"
+source_code = "ecb_rtd"
+series_ids = ["ea_gdp_real"]
+vintage_day = 2012-12-05
+known_at = 2012-12-06T11:00:00+01:00
+certainty = "precaution"
+reason = "Eurostat published GDP the next morning; the values cannot tell whether the ECB vintage already held them."
+evidence_url = "https://ec.europa.eu/eurostat/product?code=2-06122012-ap"
+
+[[correction]]
+id = "ecb-gdp-real-2017-06-07"
+source_code = "ecb_rtd"
+series_ids = ["ea_gdp_real"]
+vintage_day = 2017-06-07
+known_at = 2017-06-08T11:00:00+02:00
+certainty = "precaution"
+reason = "Eurostat published GDP the next morning; the values cannot tell whether the ECB vintage already held them."
+evidence_url = "https://ec.europa.eu/eurostat/product?code=2-08062017-ap"
+
+[[correction]]
+id = "ecb-gdp-real-2017-09-06"
+source_code = "ecb_rtd"
+series_ids = ["ea_gdp_real"]
+vintage_day = 2017-09-06
+known_at = 2017-09-07T11:00:00+02:00
+certainty = "precaution"
+reason = "Eurostat published GDP the next morning; the values cannot tell whether the ECB vintage already held them."
+evidence_url = "https://ec.europa.eu/eurostat/product?code=2-07092017-ap"
+
+[[correction]]
+id = "ecb-gdp-real-2019-03-06"
+source_code = "ecb_rtd"
+series_ids = ["ea_gdp_real"]
+vintage_day = 2019-03-06
+known_at = 2019-03-07T11:00:00+01:00
+certainty = "precaution"
+reason = "Eurostat published GDP the next morning; the values cannot tell whether the ECB vintage already held them."
+evidence_url = "https://ec.europa.eu/eurostat/product?code=2-07032019-ap"
+
+[[correction]]
+id = "ecb-gdp-real-2019-06-05"
+source_code = "ecb_rtd"
+series_ids = ["ea_gdp_real"]
+vintage_day = 2019-06-05
+known_at = 2019-06-06T11:00:00+02:00
+certainty = "precaution"
+reason = "Eurostat published GDP the next morning; the values cannot tell whether the ECB vintage already held them."
+evidence_url = "https://ec.europa.eu/eurostat/product?code=2-06062019-ap"
+
+[[correction]]
+id = "ecb-gdp-real-2020-04-29"
+source_code = "ecb_rtd"
+series_ids = ["ea_gdp_real"]
+vintage_day = 2020-04-29
+known_at = 2020-04-30T11:00:00+02:00
+certainty = "proven"
+reason = "The ECB vintage already holds the GDP figures Eurostat published the next morning."
+evidence_url = "https://ec.europa.eu/eurostat/product?code=2-30042020-bp"
+
+[[correction]]
+id = "ecb-gdp-real-2025-01-29"
+source_code = "ecb_rtd"
+series_ids = ["ea_gdp_real"]
+vintage_day = 2025-01-29
+known_at = 2025-01-30T11:00:00+01:00
+certainty = "precaution"
+reason = "Eurostat published GDP the next morning; the values cannot tell whether the ECB vintage already held them."
+evidence_url = "https://ec.europa.eu/eurostat/product?code=2-30012025-ap"
+
+[[correction]]
+id = "ecb-gdp-real-2025-10-29"
+source_code = "ecb_rtd"
+series_ids = ["ea_gdp_real"]
+vintage_day = 2025-10-29
+known_at = 2025-10-30T11:00:00+01:00
+certainty = "precaution"
+reason = "Eurostat published GDP the next morning; the values cannot tell whether the ECB vintage already held them."
+evidence_url = "https://ec.europa.eu/eurostat/product?code=2-30102025-ap"
+
+[[correction]]
+id = "ecb-gdp-real-2026-04-29"
+source_code = "ecb_rtd"
+series_ids = ["ea_gdp_real"]
+vintage_day = 2026-04-29
+known_at = 2026-04-30T11:00:00+02:00
+certainty = "proven"
+reason = "The ECB vintage already holds the GDP figures Eurostat published the next morning."
+evidence_url = "https://ec.europa.eu/eurostat/product?code=2-30042026-bp"
+
+[[correction]]
+id = "ecb-misfiled-2007-01-10"
+source_code = "ecb_rtd"
+series_ids = ["ea_hicp_yoy", "ea_unemployment_rate", "ea_gdp_real"]
+vintage_day = 2007-01-10
+known_at = 2007-02-07T23:59:59+01:00
+certainty = "proven"
+reason = "The ECB filed the content of its February 2007 vintage under January: it holds HICP of January 2007 and unemployment of December 2006, published on 31 January."
+evidence_url = "https://ec.europa.eu/eurostat/product?code=2-31012007-bp"
+
+[[correction]]
+id = "ecb-esi-2003-07-30"
+source_code = "ecb_rtd"
+series_ids = ["ea_esi"]
+vintage_day = 2003-07-30
+known_at = 2003-07-31T23:59:59+02:00
+certainty = "proven"
+reason = "The ECB vintage already holds the July 2003 sentiment indicator, published by the Commission the next day."
+evidence_url = "https://ec.europa.eu/economy_finance/db_indicators/surveys/documents/2003/bcs0703_en.pdf"
+
+[[correction]]
+id = "ecb-esi-2005-05-03"
+source_code = "ecb_rtd"
+series_ids = ["ea_esi"]
+vintage_day = 2005-05-03
+known_at = 2005-05-31T23:59:59+02:00
+certainty = "proven"
+reason = "The ECB vintage holds the May 2005 sentiment indicator, published by the Commission on 31 May. What was filed with it moves too."
+evidence_url = "https://ec.europa.eu/commission/presscorner/api/documents?reference=IP/05/635&language=en"
+
+[[correction]]
+id = "ecb-esi-2005-06-01"
+source_code = "ecb_rtd"
+series_ids = ["ea_esi"]
+vintage_day = 2005-06-01
+known_at = 2005-06-30T23:59:59+02:00
+certainty = "proven"
+reason = "The ECB vintage holds the June 2005 sentiment indicator, published by the Commission on 30 June. What was filed with it moves too."
+evidence_url = "https://ec.europa.eu/commission/presscorner/api/documents?reference=IP/05/818&language=en"
+
+[[correction]]
+id = "us-pce-2025-04-30"
+source_code = "alfred"
+series_ids = ["us_pce_price_index", "us_pce_core_price_index"]
+vintage_day = 2025-04-30
+known_at = 2025-04-30T10:00:00-04:00
+certainty = "proven"
+reason = "The BEA published at 10:00 New York that day, not at its usual 08:30."
+evidence_url = "https://www.bea.gov/news/schedule"
+
+[[correction]]
+id = "us-pce-2025-12-05"
+source_code = "alfred"
+series_ids = ["us_pce_price_index", "us_pce_core_price_index"]
+vintage_day = 2025-12-05
+known_at = 2025-12-05T10:00:00-05:00
+certainty = "proven"
+reason = "The BEA published at 10:00 New York that day, not at its usual 08:30."
+evidence_url = "https://www.bea.gov/news/schedule"
+
+[[correction]]
+id = "us-pce-2026-01-22"
+source_code = "alfred"
+series_ids = ["us_pce_price_index", "us_pce_core_price_index"]
+vintage_day = 2026-01-22
+known_at = 2026-01-22T10:00:00-05:00
+certainty = "proven"
+reason = "The BEA published at 10:00 New York that day, not at its usual 08:30."
+evidence_url = "https://www.bea.gov/news/schedule"
+
+[[correction]]
+id = "us-h15-2015-04-01"
+source_code = "alfred"
+series_ids = [
+  "us_h15_cmt_1m",
+  "us_h15_cmt_3m",
+  "us_h15_cmt_6m",
+  "us_h15_cmt_1y",
+  "us_h15_cmt_2y",
+  "us_h15_cmt_3y",
+  "us_h15_cmt_5y",
+  "us_h15_cmt_7y",
+  "us_h15_cmt_10y",
+  "us_h15_cmt_20y",
+  "us_h15_cmt_30y",
+]
+vintage_day = 2015-04-01
+known_at = 2015-04-02T16:30:00-04:00
+certainty = "proven"
+reason = "ALFRED dates these yields the day they were observed; the Federal Reserve publishes them the next business day. Only the yields of that day move."
+evidence_url = "https://www.federalreserve.gov/releases/h15/"
+periods = ["2015-04-01"]
+
+[[correction]]
+id = "us-h15-2015-04-02"
+source_code = "alfred"
+series_ids = [
+  "us_h15_cmt_1m",
+  "us_h15_cmt_3m",
+  "us_h15_cmt_6m",
+  "us_h15_cmt_1y",
+  "us_h15_cmt_2y",
+  "us_h15_cmt_3y",
+  "us_h15_cmt_5y",
+  "us_h15_cmt_7y",
+  "us_h15_cmt_10y",
+  "us_h15_cmt_20y",
+  "us_h15_cmt_30y",
+]
+vintage_day = 2015-04-02
+known_at = 2015-04-03T16:30:00-04:00
+certainty = "proven"
+reason = "ALFRED dates these yields the day they were observed; the Federal Reserve publishes them the next business day. Only the yields of that day move."
+evidence_url = "https://www.federalreserve.gov/releases/h15/"
+periods = ["2015-04-02"]

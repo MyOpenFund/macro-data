@@ -22,7 +22,10 @@ __all__ = [
     "check_curves_last_year",
     "check_ea_first_releases",
     "check_fredmd_vs_alfred",
+    "check_known_before_release",
     "check_surprises",
+    "early_values",
+    "known_before_release",
     "run",
 ]
 
@@ -149,6 +152,41 @@ def check_surprises(rows: Sequence[Mapping]) -> Check:
     )
 
 
+def early_values(
+    vintages: Iterable[Mapping], official: Iterable[Mapping], series_id: str
+) -> list[tuple[str, str, str]]:
+    """``(series, period, detail)`` for every period whose first vintage from a provider that
+    dates by the day is known before its official first release. Rows already corrected that are
+    still early count too: the correction is then wrong."""
+    released: dict[date, datetime] = {}
+    for r in official:
+        d = r["valid_date"]
+        released[d] = min(released.get(d, r["known_at"]), r["known_at"])
+    first: dict[date, Mapping] = {}
+    for r in vintages:
+        if r["pit_tier"] != "C" and r["value"] is not None:
+            d = r["valid_date"]
+            if d not in first or r["known_at"] < first[d]["known_at"]:
+                first[d] = r
+    return [
+        (
+            series_id,
+            r["period"],
+            f"{r['source_code']} known {r['known_at']:%Y-%m-%d %H:%M} UTC, "
+            f"released {released[d]:%Y-%m-%d %H:%M} UTC",
+        )
+        for d, r in sorted(first.items())
+        if d in released and r["known_at"] < released[d]
+    ]
+
+
+def check_known_before_release(early: Sequence[tuple[str, str, str]]) -> Check:
+    """6. No first value of a period dated before its official release, beyond the corrected ones.
+    A revision dated too early is not seen: the releases give first values only."""
+    shown = "; ".join(f"{s} {p}: {d}" for s, p, d in early[:3])
+    return Check("known_before_release", not early, f"{len(early)} value(s) early. {shown}".strip())
+
+
 # FRED-MD columns compared with the ALFRED series of the same name (criterion 3).
 FREDMD_PAIRS = (("INDPRO", "INDPRO"), ("UNRATE", "UNRATE"), ("CPIAUCSL", "CPIAUCSL"))
 
@@ -253,6 +291,35 @@ def _surprises(store, now: datetime) -> Check:
     )
 
 
+# Series dated by a provider's vintage day -> the series holding its official first releases.
+OFFICIAL_RELEASES = {"ea_hicp_yoy": "ea_hicp_yoy", "ea_gdp_real": "ea_gdp_qoq"}
+
+
+def known_before_release(store) -> list[tuple[str, str, str]]:
+    """``early_values`` of every pair of ``OFFICIAL_RELEASES`` in the store. A new case is for a
+    human to check and to add to ``calendar/date_corrections.toml``; nothing corrects it alone."""
+    from macro_data import read as rd
+
+    out: list[tuple[str, str, str]] = []
+    now = datetime.now(UTC)
+    for sid, official in OFFICIAL_RELEASES.items():
+        try:
+            dated = [s for s in rd._segments(store, sid) if not s["first_release_only"]]
+            prints = [s for s in rd._segments(store, official) if s["first_release_only"]]
+        except KeyError:  # not in this store's catalogue
+            continue
+        out += early_values(
+            [r for s in dated for r in rd._versions(store, s, now)],
+            [r for s in prints for r in rd._versions(store, s, now)],
+            sid,
+        )
+    return out
+
+
+def _early(store, now: datetime) -> Check:
+    return check_known_before_release(known_before_release(store))
+
+
 _CHECKS = (
     ("us_cpi_core_vintages", _cpi),
     ("ea_hicp_yoy_first_releases", _hicp),
@@ -260,6 +327,7 @@ _CHECKS = (
     ("fredmd_vs_alfred", _fredmd),
     ("curves_last_year", _curves),
     ("surprises", _surprises),
+    ("known_before_release", _early),
 )
 
 
