@@ -8,6 +8,9 @@
   names (`FRED-MD-2025m05.csv`, `FRED-QD_2018m05.csv`, `FRED-QD_2019m1.csv`) are read.
 - FRED-QD vintages are dated at the end of their month, like FRED-MD: a file of one panel no
   longer makes the other panel's file of the same month a revised one.
+- FRED-MD/QD: a revised (or second) file of a month is no longer applied when a newer vintage of
+  its panel is already known; it is reported (`revised_vintage_not_applied`). Applied at its fetch
+  time, it took current reads back to its own month.
 - `read.first_release` no longer returns the revision of a period first seen in a tier-C capture:
   that period was published before we captured it and has no first print from that provider.
 - `build` of a release calendar reports its findings (`calendar_no_mapped_event`,

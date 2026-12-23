@@ -70,7 +70,7 @@ def o(day, value, start, end="9999-12-31"):
     return {"date": day, "value": value, "realtime_start": start, "realtime_end": end}
 
 
-def build(archive, source="alfred", **kw):
+def build(archive, source="alfred", cat=CAT, **kw):
     adapters = {
         "alfred": FredAdapter(api_key="k", frequency={"CPILFESL": "M"}),
         "fredmd": FredMdAdapter(),
@@ -78,7 +78,7 @@ def build(archive, source="alfred", **kw):
     }
     kw.setdefault("now", NOW)
     return build_observations(
-        archive, CAT, RULES, adapters, source_code=source, rule_version=1, **kw
+        archive, cat, RULES, adapters, source_code=source, rule_version=1, **kw
     )
 
 
@@ -389,9 +389,82 @@ def test_fredmd_late_revised_file_keeps_published_rows(archive):
     _md(archive, "2026-09-md.csv", 2.0, utc(2026, 10, 2))
     before = build(archive, source="fredmd").table.to_pylist()
     _md(archive, "2026-rev-08-md.csv", 1.5, utc(2026, 11, 2))
-    after = build(archive, source="fredmd").table.to_pylist()
-    assert all(r in after for r in before)
-    assert after[-1]["value"] == 1.5 and after[-1]["known_at"] == utc(2026, 11, 2)
+    res = build(archive, source="fredmd")
+    assert res.table.to_pylist() == before  # D3a: reported, not applied
+    assert [(f.code, f.provider_key) for f in res.findings] == [
+        ("revised_vintage_not_applied", "md:2026-08")
+    ]
+    assert "2026-09" in res.findings[0].detail
+
+
+# us_fredmd_indpro on the official files of December 2026: the revised August file ends in July
+# (102.9939), the November file in October (102.2421).
+INDPRO = {"2026-07": 102.9939, "2026-08": 102.80, "2026-09": 102.50, "2026-10": 102.2421}
+INDPRO_CAT = load_catalog([], generated=[entry("us_indpro", "fredmd", "md:INDPRO", release=None)])
+
+
+def _indpro(archive, name, last, at, shift=0.0):
+    rows = [f"{int(p[5:])}/1/{p[:4]},{v + shift}" for p, v in INDPRO.items() if p <= last]
+    csv = "\n".join(["sasdate,INDPRO", "Transform:,5", *rows]) + "\n"
+    archive.put(FetchResult("fredmd", name, "vintage", csv.encode(), "t", at, "ok"))
+
+
+@pytest.mark.parametrize("revised_first", [False, True])
+def test_fredmd_first_load_revised_august_never_outranks_november(archive, revised_first):
+    # one first load, whatever the order of the fetches
+    minute = {True: 0, False: 9}[revised_first]
+    _indpro(archive, "2026-rev-08-md.csv", "2026-07", utc(2026, 12, 5, 10, minute))
+    _indpro(archive, "2026-11-md.csv", "2026-10", utc(2026, 12, 5, 10, 1))
+    _indpro(archive, "2026-10-md.csv", "2026-09", utc(2026, 12, 5, 10, 2), 0.01)
+    _indpro(archive, "2026-09-md.csv", "2026-08", utc(2026, 12, 5, 10, 3), 0.02)
+    _indpro(archive, "2026-08-md.csv", "2026-07", utc(2026, 12, 5, 10, 4), 0.03)
+    res = build(archive, cat=INDPRO_CAT, source="fredmd")
+    rows = res.table.to_pylist()
+    assert not [r for r in rows if r["status"] == "withdrawn"]
+    latest = {r["period"]: r["value"] for r in sorted(rows, key=lambda r: r["known_at"])}
+    assert latest == INDPRO
+    assert [f.code for f in res.findings] == ["revised_vintage_not_applied"]
+
+
+def test_fredmd_second_copy_of_an_old_month_is_not_applied(archive):
+    # a history zip repeats a month already loaded from its own file: same rule as a revised file
+    _md(archive, "2026-08-md.csv", 1.0, utc(2026, 12, 1, 0, 0, 0))
+    _md(archive, "2026-09-md.csv", 2.0, utc(2026, 12, 1, 0, 0, 1))
+    _md(archive, "FRED-MD_2026m08.csv", 1.5, utc(2026, 12, 1, 0, 0, 2))
+    res = build(archive, source="fredmd")
+    assert [r["value"] for r in res.table.to_pylist()] == [1.0, 2.0]
+    assert [f.code for f in res.findings] == ["revised_vintage_not_applied"]
+
+
+def test_fredmd_revised_file_waits_for_no_other_panel_nor_future_month(archive):
+    # a newer FRED-QD file, or a file of a month not over yet, is no newer known vintage
+    _md(archive, "2026-10-md.csv", 1.0, utc(2026, 11, 2))
+    _md(archive, "2026-11-md.csv", 3.0, utc(2026, 11, 20))
+    csv = b"sasdate,GDPC1\nfactors,1\ntransform,5\n6/1/2026,9.0\n"
+    archive.put(
+        FetchResult("fredmd", "2026-11-qd.csv", "vintage", csv, "t", utc(2026, 11, 3), "ok")
+    )
+    _md(archive, "2026-rev-10-md.csv", 1.5, utc(2026, 11, 21))
+    res = build(archive, source="fredmd")
+    got = [r for r in res.table.to_pylist() if r["provider_key"] == "md:RPI"]
+    assert [(r["value"], r["known_at_basis"]) for r in got] == [
+        (1.0, "vintage_month_end"),
+        (1.5, "fetch_time"),
+        (3.0, "vintage_month_end"),
+    ]
+    assert [f.code for f in res.findings] == ["revised_vintage_file"]
+
+
+def test_fredmd_revised_file_older_than_a_newer_revised_one(archive):
+    # the newest month is itself only known through a revised file
+    _md(archive, "2026-rev-09-md.csv", 2.0, utc(2026, 10, 5))
+    _md(archive, "2026-rev-08-md.csv", 1.5, utc(2026, 10, 6))
+    res = build(archive, source="fredmd")
+    assert [r["value"] for r in res.table.to_pylist()] == [2.0]
+    assert sorted(f.code for f in res.findings) == [
+        "revised_vintage_file",
+        "revised_vintage_not_applied",
+    ]
 
 
 def test_fredmd_and_fredqd_vintages_of_one_month_are_separate(archive):

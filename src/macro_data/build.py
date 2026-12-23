@@ -12,7 +12,8 @@ A pure function of the archive, the catalogue, the release-time rules, the relea
   else end of day. A value whose real-time period ends with no successor version was deleted by
   the provider: a ``withdrawn`` row (value null) is emitted the day after.
 - FRED-MD/QD files: ``known_at`` = end of the vintage month, New York (``vintage_month_end``). A
-  revised file for a month already seen is dated at its first fetch (``collected``, ``fetch_time``).
+  revised file for a month already seen is dated at its first fetch (``collected``, ``fetch_time``);
+  when a newer month of its panel is already known then, it is reported and not applied.
   A period missing from a later full vintage is ``withdrawn``.
 - Captured sources (tier B, no vintage dates): a change seen in a capture is dated at the latest
   calendar release time of the series' release between the previous capture and this one; with
@@ -361,10 +362,17 @@ def _snapshot_versions(
     month already seen, at its fetch time; a capture at its fetch time. Vintage files of a panel
     must all be archived before its first publish: an older month archived later reorders history
     (``verify`` reports it).
+
+    A revised or second file is left out when a newer month of its panel was known by the time it
+    was fetched (finding ``revised_vintage_not_applied``): applied at its fetch time, it would
+    outrank that newer month and take current reads back to an older one. "Known" is the newer
+    file's own date, not its fetch order, which is arbitrary in a first load.
     """
     out: dict[tuple[str, str], list[_Version]] = defaultdict(list)
     seen_labels: set[tuple[str, str]] = set()  # (panel, month)
     snaps = []
+    dated: list[tuple[str, str, datetime]] = []  # (panel, month, known at) of every vintage file
+    repeats: dict[int, tuple[str, str]] = {}  # snapshot index → (panel, month) of a revised file
     for fid, pages, table in groups:  # groups come in fetch order
         fetched = pages[0].fetched_at
         by_label: dict[str | None, dict[str, dict[str, dict]]] = defaultdict(
@@ -391,11 +399,24 @@ def _snapshot_versions(
             else:
                 at = fetched
                 known = KnownAt(fetched, "collected", "fetch_time")
-                findings.append(Finding("revised_vintage_file", label, fid))
-            if label is not None and not revised:
-                seen_labels.add(month)
+                repeats[len(snaps)] = month
+            if label is not None:
+                dated.append((*month, at))
+                if not revised:
+                    seen_labels.add(month)
             scope = scope_of(pages[0])
             snaps.append(((at, fetched, fid, label or ""), fid, fetched, label, keys, known, scope))
+    left_out = set()
+    for i, (panel, label) in repeats.items():
+        (at, *_), fid, *_ = snaps[i]
+        newer = [m for p, m, known_at in dated if p == panel and m > label and known_at <= at]
+        if newer:
+            left_out.add(i)
+            detail = f"{fid}: not applied, vintage {max(newer)} was already known at {at}"
+            findings.append(Finding("revised_vintage_not_applied", f"{panel}:{label}", detail))
+        else:
+            findings.append(Finding("revised_vintage_file", label, fid))
+    snaps = [s for i, s in enumerate(snaps) if i not in left_out]
     snaps.sort(key=lambda s: s[0])
     # A snapshot is complete for its scope only (a FRED-MD panel; a Treasury year file): a period
     # missing from a later snapshot of the same scope is withdrawn, never one of another scope.
