@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Treasury: years before a curve exists (real yields before 2003) are not requested. A 1990-to-today
+  load stopped on their 404 before any real yield was fetched.
 - Works with open-data-store 0.5 (`>=0.4.1,<0.6`, was `<0.5`); the Docker image installs 0.5.0.
 - Euro-area HICP, real GDP, unemployment and sentiment stay on the ECB Real-Time Database until
   2027-12-31 (was 2026-12-31): on the switch to Eurostat captures their history is tier C, which

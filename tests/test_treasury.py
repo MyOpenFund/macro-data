@@ -1,9 +1,10 @@
 from datetime import UTC, date, datetime
 from pathlib import Path
 
+import httpx
 import pytest
 
-from macro_data.adapters.base import ParseError
+from macro_data.adapters.base import FetchRequest, ParseError
 from macro_data.adapters.treasury import TreasuryAdapter, tenor_label, tenor_months
 from macro_data.archive import FetchResult
 
@@ -78,3 +79,22 @@ def test_tenors():
 def test_treasury_unexpected_layout_raises(payload):
     with pytest.raises(ParseError):
         A.parse(result("x", payload=payload))
+
+
+def test_years_before_a_curve_exists_are_not_requested():
+    # the real curve starts in 2003 and the site answers 404 before: a 1990-2026 load asks
+    # both curves for the same years, and one 404 stops the source
+    asked = []
+
+    class Http:
+        def get(self, url, params):
+            asked.append((params["data"], params["field_tdr_date_value"]))
+            return httpx.Response(200, content=b"<feed/>")
+
+    adapter = TreasuryAdapter(client=Http())
+    years = ("1990", "2002", "2003")
+    par = [r.request_key for r in adapter.fetch(FetchRequest("par", years))]
+    real = [r.request_key for r in adapter.fetch(FetchRequest("real", years))]
+    assert par == ["par:1990", "par:2002", "par:2003"]
+    assert real == ["real:2003"]
+    assert [y for d, y in asked if "real" in d] == ["2003"]
