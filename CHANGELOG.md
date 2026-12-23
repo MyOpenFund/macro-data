@@ -12,6 +12,8 @@
 - `macro_releases` no longer has `series_ids`: it came from the current catalogue, so adding a
   series changed rows already published and the store refused the whole calendar batch. The series
   of a release are the `macro_series` rows with its `release_id`.
+  The contract keeps version 1.0.0 (never released); a store made from an earlier commit must be
+  made again.
 - Treasury: years before a curve exists (real yields before 2003) are not requested. A 1990-to-today
   load stopped on their 404 before any real yield was fetched.
 - Works with open-data-store 0.5 (`>=0.4.1,<0.6`, was `<0.5`); the Docker image installs 0.5.0.

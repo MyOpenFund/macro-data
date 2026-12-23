@@ -893,10 +893,10 @@ def build_releases(
     One fact per scheduled event, keyed by ``(source_code, release_id, valid_date, round)`` with
     ``valid_date`` = the scheduled day (calendars often do not state the reference period; it is
     in ``reference_period`` when they do, else ``unstated``). The rows never depend on the
-    catalogue: a series added to a release must not change what is published. A capture before
-    the event gives a row known at the capture (``collected``, ``fetch_time``), ``released_at`` null and
-    ``scheduled_at`` set: nobody reads a scheduled release as released. A capture after it gives
-    the row with ``released_at`` (known at that time: ``release_calendar`` when the calendar
+    catalogue: a series added to a release must not change what is published. A capture before the
+    event gives a row known at the capture (``collected``, ``fetch_time``), ``released_at`` null
+    and ``scheduled_at`` set: nobody reads a scheduled release as released. A capture after it
+    gives the row with ``released_at`` (known at that time: ``release_calendar`` when the calendar
     states the time, else the release rule). A moved event is a new day, so a new row; a changed
     time is a new version of the same row. Only changes are emitted.
     """
