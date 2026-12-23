@@ -530,10 +530,11 @@ def test_history_added_later_by_alfred_is_backfill(archive):
     alfred_fetch(
         archive,
         [
-            o("1961-08-01", "54.0", "1961-10-07"),
-            o("1961-09-01", "54.1", "1961-10-07"),
+            # sorted by observation date, as ALFRED answers: the old history comes first
             *[o(d, "30.0", "1961-11-04", "1962-02-01") for d in old],
             *[o(d, "30.5", "1962-02-02") for d in old],
+            o("1961-08-01", "54.0", "1961-10-07"),
+            o("1961-09-01", "54.1", "1961-10-07"),
             o("1961-10-01", "54.2", "1961-11-04"),
         ],
     )
@@ -565,7 +566,8 @@ def test_several_new_periods_in_one_vintage_are_first_prints(archive):
 
 
 def test_hole_filled_after_a_later_period_is_backfill(archive):
-    # October arrives once November is known: nobody saw when it was first published
+    # October arrives once November is known. In ALFRED it can be a true first print: the loss is
+    # accepted (a first release can be missing, never invented)
     alfred_fetch(
         archive,
         [
@@ -578,6 +580,57 @@ def test_hole_filled_after_a_later_period_is_backfill(archive):
     )
     flags = _flags(build(archive))
     assert flags["2025-10"] and not flags["2025-11"] and not flags["2025-12"]
+
+
+def test_hole_filled_after_a_vintage_of_old_history_only(archive):
+    # the vintage that brings only 1950 does not lower the latest period known
+    alfred_fetch(
+        archive,
+        [
+            o("1950-01-01", "0.5", "2025-11-20"),
+            o("2025-07-01", "1", "2025-10-24"),
+            o("2025-08-01", "3", "2025-12-18"),
+            o("2025-09-01", "4", "2025-10-24"),
+        ],
+    )
+    flags = _flags(build(archive))
+    assert flags == {"1950-01": True, "2025-07": True, "2025-08": True, "2025-09": False}
+
+
+def test_missing_cell_then_value(archive):
+    # "." cells: the first vintage's latest period stays the only possible first print there, and
+    # a period listed without a value is first printed when its value comes
+    alfred_fetch(
+        archive,
+        [
+            o("2008-08-01", "1", "2008-10-16"),
+            o("2008-09-01", "2", "2008-10-16"),
+            o("2008-10-01", ".", "2008-10-16", "2008-11-18"),
+            o("2008-10-01", "3", "2008-11-19"),
+            o("2008-11-01", "4", "2008-11-19"),
+        ],
+    )
+    got = {
+        r["period"]: r["initial_backfill"]
+        for r in build(archive).table.to_pylist()
+        if r["status"] == "ok"
+    }
+    assert got == {"2008-08": True, "2008-09": True, "2008-10": False, "2008-11": False}
+
+
+def test_forecasts_are_never_backfill():
+    from macro_data.build import _initial_backfill, _Version
+
+    def v(period, start):
+        return _Version(period, start, "M", 1.0, "ok", (date(2020, 1, 1),), "f", utc(2026, 1, 1))
+
+    versions = {
+        ("K", "2019-12"): [v("2019-12", date(2019, 12, 1))],
+        ("K", "2020-01"): [v("2020-01", date(2020, 1, 1))],
+    }
+    for source in ("philly_spf", "cleveland_nowcast", "atlanta_gdpnow", "eurostat"):
+        assert _initial_backfill(versions, source) == set()
+    assert {p for _k, p, _o in _initial_backfill(versions, "alfred")} == {"2019-12"}
 
 
 def test_period_deleted_then_published_again_is_not_new_history(archive):

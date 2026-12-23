@@ -463,7 +463,11 @@ def _initial_backfill(
     if source_code in FORECAST_SOURCES or not (whole_first or source_code in VINTAGE_DATED):
         return set()
     entered: dict[str, dict[tuple, list[tuple[date, str]]]] = defaultdict(lambda: defaultdict(list))
+    listed: dict[tuple[str, tuple], date] = {}  # latest period of a vintage, "." cells included
     for (key, period), vs in versions.items():
+        for v in vs:
+            at = (key, v.order)
+            listed[at] = max(listed.get(at, v.period_start), v.period_start)
         first = next((v for v in vs if v.status != "withdrawn"), None)
         if first is not None:
             entered[key][first.order].append((first.period_start, period))
@@ -474,6 +478,7 @@ def _initial_backfill(
             new = vintages[order]
             newest = max(start for start, _ in new)
             if top is None:
+                newest = listed[(key, order)]
                 old = [p for start, p in new if whole_first or start < newest]
             else:
                 old = [p for start, p in new if start < top]
