@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Works with open-data-store 0.5 (`>=0.4.1,<0.6`, was `<0.5`); the Docker image installs 0.5.0.
 - Euro-area HICP, real GDP, unemployment and sentiment stay on the ECB Real-Time Database until
   2027-12-31 (was 2026-12-31): on the switch to Eurostat captures their history is tier C, which
   reads refuse, so the series would have been empty on 1 January 2027.
