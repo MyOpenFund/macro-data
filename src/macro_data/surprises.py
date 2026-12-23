@@ -217,7 +217,7 @@ def compute_surprises(
         if not wanted:
             continue
         try:
-            firsts = rd.first_release(store, sid).to_pylist()
+            firsts = rd._table(list(rd._first_releases(store, sid)[0].values())).to_pylist()
             if not firsts:
                 continue
             vint = _Vintages(store, sid)

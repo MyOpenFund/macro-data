@@ -45,6 +45,7 @@ def test_public_api_contract():
         assert str(inspect.signature(fn)) == sig, fn.__name__
     assert issubclass(read.SegmentDivergence, UserWarning)
     assert issubclass(read.TierCWarning, UserWarning)
+    assert issubclass(read.TierCWithheldWarning, UserWarning)
     assert issubclass(read.RuleVersionNotPublished, UserWarning)
     for name in (
         "MACRO_SERIES",

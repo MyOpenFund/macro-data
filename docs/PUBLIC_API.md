@@ -21,6 +21,7 @@ timezone-aware; a naive datetime raises `ValueError`.
 | `known_at_kind_effective` | `(basis) -> "published" \| "estimated" \| "collected"` | the spec's three-way kind for a `known_at_basis` (spec §17 S7) |
 | `SegmentDivergence` | warning class | two providers of one series disagree on common periods |
 | `TierCWarning` | warning class | the result holds tier-C (latest-only) values |
+| `TierCWithheldWarning` | warning class | the result lacks periods held only as tier C; the message gives their number, never a value (`series_asof` also counts periods captured after `as_of`) |
 | `RuleVersionNotPublished` | warning class | the catalogue's rule version has no published rows yet: nothing read for that provider series |
 
 Rules: tier-C rows are refused unless `allow_tier_c=True` (then labelled and warned; never for
