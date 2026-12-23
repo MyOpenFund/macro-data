@@ -27,6 +27,9 @@
 - `initial_backfill` also marks history a vintage source adds later (US payrolls 1939–1950 in the
   vintage of 1961-11-04) and the whole first FRED-MD/QD file of a series, so `read.first_release`
   no longer returns them as first prints. New periods after the latest known one stay first prints.
+- Daily job: a catalogue entry can carry a `release_check_exemption` (`until`, `reason`). Euro-area
+  unemployment has one until 2028-01-01, the switch from the ECB vintages to Eurostat: its release
+  is listed under `exempted_releases` instead of degrading the run about twelve times a year.
 - `build` of a release calendar reports its findings (`calendar_no_mapped_event`,
   `superseded_bad_payload`), which were dropped; the step's status and the daily verdict do not
   change.

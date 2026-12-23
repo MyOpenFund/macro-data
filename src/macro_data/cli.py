@@ -450,6 +450,14 @@ def cmd_daily(args, run_id: str) -> list[StepResult]:
                 return set()
         return {r["known_at"].date() for r in rows}
 
+    from macro_data.catalog import load_catalog
+
+    entries = load_catalog().entries
+
+    def exemption(series_id: str):
+        entry = entries.get(series_id)
+        return entry.release_check_exemption if entry else None
+
     report = run_daily(
         datetime.now(UTC),
         run_step=run_step,
@@ -457,6 +465,7 @@ def cmd_daily(args, run_id: str) -> list[StepResult]:
         surprises=surprises,
         releases=releases,
         first_print_days=first_print_days,
+        exemption=exemption,
         sources=sources,
         reports_dir=os.environ.get(REPORTS_ENV),
         ntfy_url=os.environ.get(NTFY_ENV),
@@ -467,6 +476,7 @@ def cmd_daily(args, run_id: str) -> list[StepResult]:
     summary.counts = {
         "expected_releases": len(report.expected_releases),
         "missing_releases": len(report.missing_releases),
+        "exempted_releases": len(report.exempted_releases),
     }
     summary.findings = [
         Finding("missing_release", r["release_id"], r["at"]) for r in report.missing_releases

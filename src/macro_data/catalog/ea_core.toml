@@ -89,6 +89,10 @@ vintage_to = 2027-12-31
 source_code = "eurostat"
 provider_key = "une_rt_m/M.SA.TOTAL.PC_ACT.T.EA21"
 vintage_from = 2028-01-01
+# Decided 2026-12-23. Move `until` with the switch date above.
+[series.release_check_exemption]
+until = 2028-01-01
+reason = "first print at the ECB bulletin, weeks after the Eurostat release, until the switch to Eurostat"
 
 [[series]]
 series_id = "ea_ip_index"

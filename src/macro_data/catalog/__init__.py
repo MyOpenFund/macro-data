@@ -47,6 +47,15 @@ class Segment:
 
 
 @dataclass(frozen=True)
+class ReleaseCheckExemption:
+    """The daily job does not expect a first print of the series on its release days before
+    ``until``: its source publishes later. ``reason`` is shown in the daily report."""
+
+    until: date
+    reason: str
+
+
+@dataclass(frozen=True)
 class CatalogEntry:
     series_id: str
     title: str
@@ -70,6 +79,7 @@ class CatalogEntry:
     # Spec §17 S5: a source serving first releases (flashes) beside the revision source, e.g.
     # eurostat_releases next to the Eurostat capture; its segments are the one allowed overlap.
     first_release_source: str | None = None
+    release_check_exemption: ReleaseCheckExemption | None = None
 
     def __post_init__(self) -> None:
         sid = self.series_id
@@ -162,6 +172,15 @@ def _date(value: object, what: str) -> date | None:
     return value
 
 
+def _exemption(raw: object, sid: str) -> ReleaseCheckExemption:
+    what = f"{sid}.release_check_exemption"
+    if not isinstance(raw, dict) or set(raw) != {"until", "reason"}:
+        raise ValueError(f"{what} needs exactly the keys until and reason")
+    if not isinstance(raw["reason"], str) or not raw["reason"].strip():
+        raise ValueError(f"{what}.reason must say why")
+    return ReleaseCheckExemption(_date(raw["until"], f"{what}.until"), raw["reason"].strip())
+
+
 def _entry(raw: dict) -> CatalogEntry:
     sid = raw.get("series_id", "?")
     unknown = set(raw) - _ENTRY_FIELDS - {"segment"}
@@ -183,6 +202,8 @@ def _entry(raw: dict) -> CatalogEntry:
     kw["surprise_methods"] = tuple(kw.get("surprise_methods", ()))
     if "tier_b_since" in kw:
         kw["tier_b_since"] = _date(kw["tier_b_since"], f"{sid}.tier_b_since")
+    if "release_check_exemption" in kw:
+        kw["release_check_exemption"] = _exemption(kw["release_check_exemption"], sid)
     return CatalogEntry(segments=tuple(segs), **kw)
 
 

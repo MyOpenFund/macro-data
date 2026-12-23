@@ -247,3 +247,42 @@ def test_rtd_delete_then_same_day_replace_is_no_withdrawal():
         (date(2021, 1, 20), "ok", 1.1),
         (date(2022, 5, 4), "withdrawn", None),
     ]
+
+
+def test_rtd_vintage_of_several_new_months_gives_as_many_first_releases(tmp_path):
+    # decision of 2026-12-23: every new month of an ECB vintage is a first release, at the
+    # vintage's date, although the older ones may have been revised by then
+    head = (FIX / "rtd_hicp_history.csv").read_text().splitlines()[0]
+    cols = head.split(",")
+
+    def line(period, value, day):
+        row = dict.fromkeys(cols, "")
+        row.update(TIME_PERIOD=period, OBS_VALUE=value, ACTION="Replace")
+        row["VALID_FROM"] = f"{day}T14:30:00Z"
+        return ",".join(row[c] for c in cols)
+
+    lines = [
+        head,
+        line("2015-01", "0.1", "2015-03-11"),  # the first vintage: only its latest month
+        line("2015-02", "0.2", "2015-03-11"),
+        line("2015-02", "0.25", "2015-06-10"),  # a revision, then three new months
+        line("2015-03", "0.3", "2015-06-10"),
+        line("2015-04", "0.4", "2015-06-10"),
+        line("2015-05", "0.5", "2015-06-10"),
+    ]
+    archive = RawArchive(tmp_path / "a")
+    archive.put(_rtd(payload=("\n".join(lines) + "\n").encode()))
+    res = build_observations(
+        archive,
+        CAT,
+        RULES,
+        {"ecb_rtd": EcbRtdAdapter()},
+        source_code="ecb_rtd",
+        rule_version=1,
+        now=utc(2026, 12, 31),
+    )
+    june = utc(2015, 6, 10, 21, 59, 59)
+    rows = res.table.to_pylist()
+    assert {r["period"] for r in rows if r["initial_backfill"]} == {"2015-01"}
+    batch = {r["period"]: r["value"] for r in rows if r["known_at"] == june}
+    assert batch == {"2015-02": 0.25, "2015-03": 0.3, "2015-04": 0.4, "2015-05": 0.5}

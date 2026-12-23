@@ -137,3 +137,37 @@ def test_first_release_source_may_overlap(tmp_path):
     assert cat.segment_for("ea_hicp", date(2026, 1, 1)).source_code == "eurostat"
     with pytest.raises(ValueError, match="overlap"):
         load_catalog([write(tmp_path, entry(sid="ea_hicp", segments=segs))])
+
+
+EXEMPT = """
+[series.release_check_exemption]
+until = {until}
+reason = "{reason}"
+"""
+
+
+def test_release_check_exemption(tmp_path):
+    def load(extra):
+        text = entry() + extra
+        return load_catalog([write(tmp_path, text)]).entries["us_gdp_real"].release_check_exemption
+
+    assert load("") is None
+    ex = load(EXEMPT.format(until="2028-01-01", reason="late source"))
+    assert (ex.until, ex.reason) == (date(2028, 1, 1), "late source")
+    for bad in (
+        EXEMPT.format(until="2028-01-01", reason=" "),
+        EXEMPT.format(until='"2028-01-01"', reason="x"),
+        "\n[series.release_check_exemption]\nuntil = 2028-01-01\n",
+        EXEMPT.format(until="2028-01-01", reason="x") + "since = 2020-01-01\n",
+    ):
+        with pytest.raises(ValueError, match="release_check_exemption"):
+            load(bad)
+
+
+def test_only_euro_unemployment_is_exempt_and_until_its_switch():
+    cat = load_catalog()
+    exempt = {s: e for s, e in cat.entries.items() if e.release_check_exemption}
+    assert set(exempt) == {"ea_unemployment_rate"}
+    e = exempt["ea_unemployment_rate"]
+    switch = next(s.vintage_from for s in e.segments if s.source_code == "eurostat")
+    assert e.release_check_exemption.until == switch == date(2028, 1, 1)
