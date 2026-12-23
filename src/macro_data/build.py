@@ -476,10 +476,10 @@ def _initial_backfill(
         top: date | None = None  # latest period known before the vintage
         for order in sorted(vintages):
             new = vintages[order]
-            newest = max(start for start, _ in new)
+            newest = max(start for start, _ in new)  # with a value: a "." cell is not known yet
             if top is None:
-                newest = listed[(key, order)]
-                old = [p for start, p in new if whole_first or start < newest]
+                last = listed[(key, order)]
+                old = [p for start, p in new if whole_first or start < last]
             else:
                 old = [p for start, p in new if start < top]
             out |= {(key, p, order) for p in old}

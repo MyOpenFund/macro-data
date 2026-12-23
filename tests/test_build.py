@@ -618,6 +618,26 @@ def test_missing_cell_then_value(archive):
     assert got == {"2008-08": True, "2008-09": True, "2008-10": False, "2008-11": False}
 
 
+def test_two_missing_cells_then_values(archive):
+    # neither period had a value in the first vintage: both are first printed later
+    alfred_fetch(
+        archive,
+        [
+            o("2008-08-01", "1", "2008-10-16"),
+            o("2008-09-01", ".", "2008-10-16", "2008-11-18"),
+            o("2008-10-01", ".", "2008-10-16", "2008-11-18"),
+            o("2008-09-01", "2", "2008-11-19"),
+            o("2008-10-01", "3", "2008-11-19"),
+        ],
+    )
+    got = {
+        r["period"]: r["initial_backfill"]
+        for r in build(archive).table.to_pylist()
+        if r["status"] == "ok"
+    }
+    assert got == {"2008-08": True, "2008-09": False, "2008-10": False}
+
+
 def test_forecasts_are_never_backfill():
     from macro_data.build import _initial_backfill, _Version
 
