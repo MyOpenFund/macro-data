@@ -32,8 +32,8 @@ DATASETS = {
     "par": ("daily_treasury_yield_curve", "BC_", "us_ust_par"),
     "real": ("daily_treasury_real_yield_curve", "TC_", "us_ust_real"),
 }
-# First year the site serves each curve (an earlier one is a 404; checked live, 2026-12-23).
-FIRST_YEAR = {"par": 1990, "real": 2003}
+# First year of the real curve: the site answers 404 for 2002, 200 for 2003 (live, 2026-12-23).
+FIRST_YEAR = {"real": 2003}
 OBSERVED_TIME = time(15, 30)
 NY = ZoneInfo("America/New_York")
 _NS = {
@@ -85,7 +85,7 @@ class TreasuryAdapter:
         for year in request.keys:
             if not re.fullmatch(r"\d{4}", year):
                 raise ValueError(f"Treasury keys are years, got {year!r}")
-            if int(year) < FIRST_YEAR[request.kind]:
+            if int(year) < FIRST_YEAR.get(request.kind, 0):
                 continue  # a load asks both curves for the same years
             params = {"data": dataset, "field_tdr_date_value": year}
             resp = self._http().get(self.base_url, params=params)

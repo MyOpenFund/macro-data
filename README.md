@@ -156,7 +156,7 @@ Every choice the method does not fix is a parameter with a documented default.
 | tier-C use in reads | refused, `TierCWithheldWarning` counts the periods left out | `allow_tier_c=True` | spec §6.2 |
 | rule version | 1 | `macro_data.RULE_VERSION` | bumped when a rule changes a `known_at` |
 | curve publication | Treasury d 18:00 NY; H.15 d+1 16:30 NY; ECB d+1 TARGET 12:00 Berlin; Bundesbank d+1 13:00 Berlin | `calendar/rules.toml` | spec §17 B1, fact check 2026-12-20 |
-| first Treasury year | par 1990, real 2003 | `adapters/treasury.py` `FIRST_YEAR` | earlier years are a 404 |
+| first year of the Treasury real curve | 2003 | `adapters/treasury.py` `FIRST_YEAR` | earlier years are a 404: not requested |
 | curve `observed_at` | 15:30 New York (Treasury) | `adapters/treasury.py` `OBSERVED_TIME` | Treasury methodology |
 | one-off closures | executive-order and mourning days | `calendar/closures.toml` | a closed day only moves a point later |
 | ECB RTD vintage time | end of the Economic Bulletin day, Berlin | `build.RTD_TZ` | vintages carry dates only |
