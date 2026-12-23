@@ -36,6 +36,8 @@
   change.
 - `publish` reports one finding (`batch_refused`) per batch the open-data-store publisher refused,
   with its contract, batch id and reasons; the exit code does not change.
+- `publish` also reports one finding (`batch_error`) per batch the publisher left in `landing/` on an
+  error: from open-data-store 0.5, a batch of an unknown contract is one of them.
 - Security: the store's connection string and password no longer appear in any finding (every field
   is scrubbed), in either JSON report or in an error printed by a command, whatever the quoting.
   An unexpected error prints its place and its scrubbed text instead of a raw traceback (exit 1 as
