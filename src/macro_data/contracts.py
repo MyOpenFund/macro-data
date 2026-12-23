@@ -21,6 +21,7 @@ from open_data_store.contracts.base import Column, Contract
 from open_data_store.contracts.standard._common import BITEMPORAL_COLUMNS
 
 from macro_data.vocab import (
+    EXPECTATION_FLAGS,
     FETCH_STATUSES,
     FREQUENCIES,
     KNOWN_AT_BASES,
@@ -150,6 +151,15 @@ MACRO_OBSERVATIONS = _contract(
             doc="True for history carried by a series' first vintage long after its release "
             "(spec §17 S2); first_release excludes it.",
         ),
+        _opt(
+            "known_at_provider",
+            _TS,
+            doc="On a corrected row, the time the provider's own date would have given.",
+        ),
+        _opt(
+            "date_correction_id",
+            doc="On a corrected row, its entry in calendar/date_corrections.toml.",
+        ),
         _req(
             "fetch_id",
             doc="First macro_fetch_log fetch in which this value was seen (stable across reruns).",
@@ -196,6 +206,12 @@ MACRO_SURPRISES = _contract(
         _req("method_version", pa.int16()),
         _req("expectation_source"),
         _req("expectation_known_at", _TS),
+        _opt(
+            "expectation_flag",
+            allowed=EXPECTATION_FLAGS,
+            doc="Why the expectation deserves caution (unstable_fit: the fitted model diverges); "
+            "null when nothing to say. Filter on it to drop such rows.",
+        ),
         _req("params_json"),
     ),
     (

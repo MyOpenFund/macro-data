@@ -23,6 +23,8 @@ A pure function of the archive, the catalogue, the release-time rules, the relea
 - ``fetch_id`` is the archive reference of the first fetch that saw the version, so reruns
   republish identical rows. Within a period, ``known_at`` strictly increases; a version that would
   not is moved to the end of its day, then to its fetch time.
+- A vintage listed in ``calendar/date_corrections.toml`` takes the corrected time (basis
+  ``corrected``); the row keeps the provider's time in ``known_at_provider``.
 - A row whose ``known_at`` is still after ``now`` is held back (``held_back_future``) until a later
   run: open-data-store refuses a known_at in the future.
 - Only complete fetches are used: a paged fetch missing a page is skipped (``incomplete_fetch``).
@@ -45,6 +47,8 @@ from macro_data.adapters.base import RAW_OBS_SCHEMA, Adapter, ParseError
 from macro_data.archive import FetchResult, RawArchive
 from macro_data.catalog import Catalog, CatalogEntry
 from macro_data.contracts import MACRO_OBSERVATIONS, MACRO_SERIES
+from macro_data.corrections import DateCorrection, load_corrections
+from macro_data.corrections import index as index_corrections
 from macro_data.sources import source_info
 from macro_data.timing import (
     DEFAULT_TZ,
@@ -526,8 +530,10 @@ def build_observations(
     now: datetime | None = None,
     match_window_days: int = MATCH_WINDOW_DAYS,
     max_capture_lag_days: int = MAX_CAPTURE_LAG_DAYS,
+    corrections: Sequence[DateCorrection] | None = None,
 ) -> BuildResult:
-    """Rows of ``macro_observations`` for one source, from everything archived for it."""
+    """Rows of ``macro_observations`` for one source, from everything archived for it.
+    ``corrections`` defaults to the packaged date corrections."""
     now = (now or datetime.now(UTC)).astimezone(UTC)
     # values: a datetime (an official calendar time) or (time, basis) from calendar_times
     calendar = {
@@ -609,6 +615,10 @@ def build_observations(
                 first_capture[key] = min(first_capture.get(key, v.fetched_at), v.fetched_at)
 
     backfill = _initial_backfill(versions, source_code)
+    corrected = index_corrections(
+        load_corrections() if corrections is None else corrections, source_code
+    )
+    findings += _unmatched_corrections(corrected, versions, catalog, source_code)
     rows = []
     for (key, period), vs in sorted(versions.items()):
         try:
@@ -698,6 +708,11 @@ def build_observations(
                         findings.append(
                             Finding("unscheduled_revision", key, f"{period} at {v.fetched_at}")
                         )
+            fix = corrected.get((entry.series_id, v.vintage_day)) if corrected else None
+            provider_time = None
+            if fix is not None and known.at < fix.known_at:
+                provider_time = known.at
+                known = KnownAt(fix.known_at, "published", "corrected")
             if last_known is not None and known.at <= last_known:
                 known = _later_than(v, entry.release_id, rules, source_code, last_known)
             last_state, last_known = state, known.at
@@ -728,6 +743,8 @@ def build_observations(
                     "fetch_id": v.fetch_id,
                     "observed_at": v.observed_at,
                     "initial_backfill": (key, period, v.order) in backfill,
+                    "known_at_provider": provider_time,
+                    "date_correction_id": None if provider_time is None else fix.id,
                 }
             )
     rows.sort(key=lambda r: (r["provider_key"], r["valid_date"], r["known_at"]))
@@ -735,6 +752,28 @@ def build_observations(
     if table.num_rows:
         table = conform(MACRO_OBSERVATIONS, table, now=now)
     return BuildResult(table, findings)
+
+
+def _unmatched_corrections(
+    corrected: Mapping[tuple[str, date], DateCorrection],
+    versions: Mapping[tuple[str, str], list[_Version]],
+    catalog: Catalog,
+    source_code: str,
+) -> list[Finding]:
+    """Corrections whose vintage the archive should hold and does not: the provider moved or
+    dropped it, so the entry needs a look. A series not archived, or not that far, is fine."""
+    days: dict[str, set[date]] = defaultdict(set)
+    for (key, _period), vs in versions.items():
+        try:
+            sid = catalog.provider_series(source_code, key).series_id
+        except KeyError:
+            continue
+        days[sid] |= {v.vintage_day for v in vs if v.vintage_day is not None}
+    return [
+        Finding("date_correction_unmatched", sid, f"{c.id}: no vintage dated {day}")
+        for (sid, day), c in sorted(corrected.items())
+        if days[sid] and min(days[sid]) <= day <= max(days[sid]) and day not in days[sid]
+    ]
 
 
 def _published_before(

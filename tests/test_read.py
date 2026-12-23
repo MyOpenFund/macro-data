@@ -70,6 +70,8 @@ def obs(key, period_start, value, known, *, source="alfred", tier="A", status="o
         "fetch_id": "f",
         "observed_at": None,
         "initial_backfill": False,
+        "known_at_provider": None,
+        "date_correction_id": None,
     }
 
 

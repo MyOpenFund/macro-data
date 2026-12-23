@@ -223,6 +223,7 @@ def run_daily(
     releases: Callable[[], list[dict]],
     first_print_days: Callable[[str], set[date]],
     exemption: Callable[[str], ReleaseCheckExemption | None] = lambda sid: None,
+    early_dates: Callable[[], StepResult] | None = None,
     sources: Sequence[str] = DAILY_SOURCES,
     surprise_days: int = SURPRISE_DAYS,
     reports_dir: Path | str | None = None,
@@ -235,6 +236,8 @@ def run_daily(
     pipeline; tests use fakes). No stage stops the others or the report: any exception becomes
     an ``error`` step whose text is scrubbed of credentials; the report is always written and
     ntfy always considered.
+
+    ``early_dates`` checks the store for values dated before their official release.
 
     Releases are checked since the last recorded run that read them (at most
     ``max_catch_up_days`` back), so a skipped or failed day is caught up. A degrading finding
@@ -271,6 +274,10 @@ def run_daily(
         published = guarded("publish store", publish_store)
         if published is not None:
             report.steps.append(published)
+    if early_dates is not None:
+        step = guarded("known before release", early_dates)
+        if step is not None:
+            report.steps.append(step)
     since = now - timedelta(days=1)
     if anchor is not None:
         since = max(min(anchor, since), floor)

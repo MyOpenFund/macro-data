@@ -74,16 +74,30 @@ def test_default_is_version_2():
     assert dict(NAIVE_V1.params) == {"max_p": 4, "window_years": 10}
 
 
-def test_may_2020_unstable_fit_refused(real):
+def test_may_2020_unstable_fit_published_with_its_flag(real):
     for sid, absurd in (("us_payrolls", -100_000), ("us_unemployment_rate", 30)):
         v1, v2 = rows(real, sid, 1), rows(real, sid, 2)
         assert abs(v1["2020-05"]["expected"]) > abs(absurd)
-        assert "2020-05" not in v2 and "2020-04" in v2 and "2020-08" in v2
-        found = [
-            f for f in real.findings if f.code == "naive_unstable_fit" and f.provider_key == sid
-        ]
-        assert any(f.detail.startswith("2020-05-01 root=") for f in found)
-    assert all(params(r)["root"] < 1 for r in rows(real, "us_payrolls", 2).values())
+        assert v2["2020-05"]["expected"] == v1["2020-05"]["expected"]
+        assert v2["2020-05"]["expectation_flag"] == "unstable_fit"
+        assert v2["2020-04"]["expectation_flag"] is None and "2020-08" in v2
+        assert v1["2020-05"]["expectation_flag"] is None  # version 1 never looked
+        for r in v2.values():
+            assert (params(r)["root"] >= 1) == (r["expectation_flag"] == "unstable_fit")
+            assert "flag" not in params(r)
+
+
+def test_unstable_forecasts_never_set_the_scale_of_the_others(real):
+    v2 = rows(real, "us_payrolls", 2)
+    june = v2["2021-06"]
+    kept = [
+        r
+        for r in v2.values()
+        if r["released_at"] < june["released_at"]
+        and r["released_at"] >= june["released_at"] - timedelta(days=366 * 5)
+        and r["expectation_flag"] is None
+    ]
+    assert params(june)["scale_n"] == len(kept)
 
 
 def test_surprise_std_is_usable_after_2020(real):
@@ -130,7 +144,11 @@ def test_scale_is_reproducible_from_the_published_rows(real):
     v2 = sorted(rows(real, "us_payrolls", 2).values(), key=lambda r: r["released_at"])
     for r in v2[60:80] + v2[-5:]:
         since = r["released_at"] - timedelta(days=366 * 5)
-        past = [x["surprise"] for x in v2 if since <= x["released_at"] < r["released_at"]]
+        past = [
+            x["surprise"]
+            for x in v2
+            if since <= x["released_at"] < r["released_at"] and x["expectation_flag"] is None
+        ]
         mad = np.median(np.abs(np.array(past) - np.median(past)))
         assert r["surprise_std"] == pytest.approx(r["surprise"] / (1.4826 * mad))
         assert params(r)["scale_n"] == len(past)
@@ -196,12 +214,13 @@ def _series(tmp_path, name, values, first=date(2012, 1, 1)):
     return make_store(tmp_path, name, data)
 
 
-def test_root_exactly_on_the_limit_is_refused(tmp_path):
+def test_root_exactly_on_the_limit_is_flagged(tmp_path):
     # a straight line: slope 1, root 1 up to rounding, which must not decide
     with _series(tmp_path, "line", [5 + 0.1 * i for i in range(30)]) as store:
         res = compute_surprises(store, CAT, series_ids=["us_unemployment_rate"], methods=[NAIVE_V2])
-    assert res.table.num_rows == 0
-    assert {f.code for f in res.findings} >= {"naive_unstable_fit"}
+    flags = set(res.table["expectation_flag"].to_pylist())
+    assert res.table.num_rows > 10 and flags == {"unstable_fit"}
+    assert set(res.table["surprise_std"].to_pylist()) == {None}  # nothing to scale with
 
 
 def test_a_run_since_a_date_publishes_the_rows_of_the_full_run(runs):
@@ -209,20 +228,6 @@ def test_a_run_since_a_date_publishes_the_rows_of_the_full_run(runs):
     full, recent = (r.table.to_pylist() for r in runs)
     assert recent == [r for r in full if r["released_at"].date() >= SINCE]
     assert len(recent) > 300
-
-
-def test_refusals_reported_only_since(tmp_path):
-    line = [5 + 0.1 * i for i in range(30)]
-    with _series(tmp_path, "since", line) as store:
-        res = compute_surprises(
-            store,
-            CAT,
-            series_ids=["us_unemployment_rate"],
-            methods=[NAIVE_V2],
-            since=date(2014, 6, 1),
-        )
-    found = [f.detail for f in res.findings if f.code == "naive_unstable_fit"]
-    assert found and all(d >= "2014-05" for d in found)
 
 
 def test_two_periods_released_together(tmp_path):
@@ -293,4 +298,4 @@ def test_version_1_unchanged_by_the_new_parameters(real):
 def test_refusal_does_not_degrade_the_run():
     from macro_data.pipeline import DEGRADING
 
-    assert "naive_unstable_fit" not in DEGRADING and "naive_gap" not in DEGRADING
+    assert "naive_gap" not in DEGRADING
