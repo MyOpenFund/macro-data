@@ -39,6 +39,7 @@ from macro_data.pipeline import (
     catalog_unchanged,
     exit_code,
     fetch,
+    fetch_new_vintages,
     full_catalog,
     new_run_id,
     publish,
@@ -190,6 +191,9 @@ def cmd_fetch(args, run_id: str) -> list[StepResult]:
     if not args.write:
         res = StepResult("fetch", counts={"would_fetch": len(req.keys)})
         return [res]
+    whole = args.keys or getattr(args, "series_file", None) or getattr(args, "full", False)
+    if args.source == "alfred" and kind == "observations" and not whole:
+        return [fetch_new_vintages(adapter, req.keys, archive)]
     return [fetch(adapter, [req], archive, write=True)]
 
 
@@ -285,7 +289,7 @@ def _needs_fetch(archive: RawArchive, adapter, url: str) -> bool:
     if not history:
         return True
     try:
-        adapter.parse(history[-1][1])
+        adapter.check(history[-1][1])
     except ParseError:
         return True
     return False
@@ -714,6 +718,9 @@ def parser() -> argparse.ArgumentParser:
             sp.add_argument("--series-file")
         if name == "fetch":
             sp.add_argument("--kind", choices=("observations", "meta", "release_dates"))
+            sp.add_argument(
+                "--full", action="store_true", help="alfred: every series, new vintage or not"
+            )
         sp.set_defaults(func=func, name=name)
 
     pl = sub.add_parser("pull", help="one series end to end (no store unless --write)")

@@ -97,10 +97,14 @@ def _forms(secret: str) -> frozenset[str]:
 
 def scrub(text: str, secrets: Iterable[str] = ()) -> str:
     """The text without credentials, cut at ``MAX_DETAIL`` characters: the given ``secrets`` and
-    those of the configured catalogue first (before any cut, so none is left in half), then
-    ``key=value`` forms (libpq, quoted or DuckDB-doubled quotes), URL userinfo and bearer
-    tokens."""
-    known = {*secrets, *catalog_secrets(os.environ.get(ENV_CATALOG, ""))}
+    those of the configured catalogue and ``PGPASSWORD`` first (before any cut, so none is left
+    in half), then ``key=value`` forms (libpq, quoted or DuckDB-doubled quotes), URL userinfo and
+    bearer tokens."""
+    known = {
+        *secrets,
+        *catalog_secrets(os.environ.get(ENV_CATALOG, "")),
+        os.environ.get("PGPASSWORD", ""),  # libpq reads it when the catalogue string has none
+    }
     forms = {f for s in known if len(s) >= _MIN_SECRET for f in _forms(s)}
     for form in sorted(forms, key=len, reverse=True):  # the whole string before its parts
         text = text.replace(form, _MASK)

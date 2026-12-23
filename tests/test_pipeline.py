@@ -1,5 +1,5 @@
 import json
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 
 import httpx
 import pytest
@@ -15,7 +15,15 @@ from macro_data.catalog import CatalogEntry, Segment, load_catalog
 from macro_data.contracts import MACRO_FETCH_LOG, MACRO_OBSERVATIONS, contracts
 from macro_data.daily import verdict
 from macro_data.http import RateLimitedClient
-from macro_data.pipeline import backfill, build, fetch, publish, verify
+from macro_data.pipeline import (
+    StepResult,
+    backfill,
+    build,
+    fetch,
+    full_catalog,
+    publish,
+    verify,
+)
 from macro_data.timing import load_rules
 
 KEYS = ("AAA", "BBB", "CCC", "DDD")
@@ -56,7 +64,9 @@ OBS = {
 }
 
 
-def adapter(fail_on=None, calls=None):
+def adapter(fail_on=None, calls=None, obs=None):
+    obs = obs or OBS
+
     def handler(req):
         sid = req.url.params["series_id"]
         if is_vintagedates(req):  # the first request of every series fetch
@@ -64,8 +74,8 @@ def adapter(fail_on=None, calls=None):
                 calls.append(sid)
             if sid == fail_on:
                 return httpx.Response(503)
-            return vintagedates(OBS)
-        return httpx.Response(200, json=OBS)
+            return vintagedates(obs)
+        return httpx.Response(200, json=obs)
 
     cl = RateLimitedClient(
         "alfred", rate_per_min=60000, transport=httpx.MockTransport(handler), sleep=lambda s: None
@@ -233,6 +243,59 @@ def build_observations_only(archive):
     return build_observations(
         archive, CAT, load_rules(), {"alfred": adapter()}, source_code="alfred", rule_version=1
     )
+
+
+def test_fredmd_history_zip_builds_as_its_files_do(archive, tmp_path):
+    """A zip is read file by file; the rows are those of the same files archived one by one."""
+    import io
+    import zipfile
+
+    from macro_data.adapters.fredmd import FredMdAdapter
+    from macro_data.archive import FetchResult
+
+    def csv(*rows):
+        return ("sasdate,AAA,BBB\nTransform:,1,1\n" + "\n".join(rows) + "\n").encode()
+
+    files = {
+        "2020-01-md.csv": csv("11/1/2019,1.0,5.0", "12/1/2019,2.0,"),
+        "2020-02-md.csv": csv("11/1/2019,1.0,5.0", "12/1/2019,2.5,6.0"),
+        "2020-03-md.csv": csv("12/1/2019,2.5,6.0", "1/1/2020,3.0,7.0"),
+        "2020-03-qd.csv": csv("12/1/2019,9.0,8.0"),
+    }
+    at = datetime(2026, 12, 1, tzinfo=UTC)
+
+    def file(name, payload):
+        return FetchResult("fredmd", name, "vintage", payload, "", at, "ok", {})
+
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as z:
+        for name, payload in files.items():
+            z.writestr(name, payload)
+    zipped = RawArchive(tmp_path / "zip")
+    zipped.put(file("historical-vintages-of-fred-md.zip", buffer.getvalue()))
+    for name, payload in files.items():
+        archive.put(file(name, payload))
+
+    def rows(ar):
+        res = build(
+            ar, full_catalog(ar), load_rules(), {"fredmd": FredMdAdapter()}, source_code="fredmd"
+        )
+        drop = {"fetch_id"}
+        return [
+            {k: v for k, v in r.items() if k not in drop}
+            for r in res.tables["macro_observations"].to_pylist()
+        ]
+
+    got = rows(zipped)
+    assert got == rows(archive)
+    aaa = [(r["period"], r["value"], r["status"]) for r in got if r["provider_key"] == "md:AAA"]
+    assert aaa == [
+        ("2019-11", 1.0, "ok"),
+        ("2019-11", None, "withdrawn"),
+        ("2019-12", 2.0, "ok"),
+        ("2019-12", 2.5, "ok"),
+        ("2020-01", 3.0, "ok"),
+    ]
 
 
 def test_fredmd_dropped_mnemonic_keeps_entry(archive):
@@ -406,3 +469,91 @@ def test_publish_store_refused_batch_without_a_readable_manifest(monkeypatch, tm
         ("unknown contract", f"batch {'0' * 32}: manifest_invalid"),
         ("macro_releases", f"batch {'1' * 32}: conflicting_republish:35; x"),
     ]
+
+
+# --- the daily fetch asks only for what is new ----------------------------------------------------
+
+
+def _days_later(days):
+    return datetime.now(UTC) + timedelta(days=days)
+
+
+def _new(archive, *, now, calls=None, obs=None, **kw):
+    from macro_data.pipeline import fetch_new_vintages
+
+    return fetch_new_vintages(adapter(calls=calls, obs=obs), KEYS, archive, now=now, **kw)
+
+
+def test_a_series_without_a_new_vintage_is_not_fetched_again(archive):
+    first = _new(archive, now=_days_later(0))
+    assert first.counts == {"fetched": 8, "unchanged": 0}  # nothing archived yet: everything
+    files = len(list(archive.root.rglob("*")))
+    calls = []
+    again = _new(archive, now=_days_later(1), calls=calls)
+    assert again.status == "ok" and again.counts == {"fetched": 0, "unchanged": 4}
+    assert calls == list(KEYS)  # one small request per series
+    assert len(list(archive.root.rglob("*"))) == files
+
+
+def test_a_new_vintage_is_fetched(archive):
+    _new(archive, now=_days_later(0))
+    more = json.loads(json.dumps(OBS))
+    more["observations"].append(dict(more["observations"][-1], realtime_start="2026-12-20"))
+    res = _new(archive, now=_days_later(1), obs=more)
+    assert res.counts == {"fetched": 8, "unchanged": 0}
+
+
+def test_a_series_is_fetched_whole_when_the_archive_cannot_stand_for_today(archive):
+    _new(archive, now=_days_later(0))
+    # FRED may rewrite the past without a new vintage date
+    assert _new(archive, now=_days_later(31)).counts["fetched"] == 8
+    # a date can be listed before its observations are served
+    assert _new(archive, now=_days_later(1), settle_days=100_000).counts["fetched"] == 8
+
+
+def test_an_unreadable_archived_fetch_does_not_stand_for_today(archive):
+    from macro_data.archive import FetchResult
+
+    _new(archive, now=_days_later(0))
+    bad = FetchResult(
+        "alfred", KEYS[0], "observations", b"<html>", "text/html", _days_later(0), "ok", {}
+    )
+    archive.put(bad)
+    assert _new(archive, now=_days_later(1)).counts == {"fetched": 2, "unchanged": 3}
+
+
+def test_a_lost_payload_file_is_fetched_again(archive):
+    _new(archive, now=_days_later(0))
+    for path in (archive.root / "alfred" / KEYS[0] / "observations").glob("*.bin"):
+        path.unlink()
+    assert _new(archive, now=_days_later(1)).counts == {"fetched": 2, "unchanged": 3}
+
+
+def test_a_refused_key_stops_the_fetch_of_new_vintages(archive):
+    from macro_data.pipeline import fetch_new_vintages
+
+    res = fetch_new_vintages(adapter(fail_on=KEYS[1]), KEYS, archive)
+    assert res.status == "error" and [f.code for f in res.findings] == ["fetch_failed"]
+    assert res.counts["fetched"] == 2
+
+
+def test_cli_daily_fetch_skips_and_full_fetch_does_not(archive, monkeypatch):
+    from argparse import Namespace
+
+    from macro_data import cli
+
+    seen = []
+    monkeypatch.setattr(cli, "_archive", lambda: archive)
+    monkeypatch.setattr(cli, "make_adapter", lambda *a: adapter())
+    monkeypatch.setattr(
+        cli, "fetch_new_vintages", lambda a, keys, ar: seen.append("new") or StepResult("fetch")
+    )
+    monkeypatch.setattr(
+        cli, "fetch", lambda a, reqs, ar, write: seen.append("all") or StepResult("fetch")
+    )
+    base = dict(source="alfred", write=True, keys=None, series_file=None, kind=None)
+    cli.cmd_fetch(Namespace(**base), "r")
+    cli.cmd_fetch(Namespace(**base, full=True), "r")
+    cli.cmd_fetch(Namespace(**{**base, "keys": ["CPIAUCSL"]}), "r")
+    cli.cmd_fetch(Namespace(**{**base, "kind": "meta"}), "r")
+    assert seen == ["new", "all", "all", "all"]

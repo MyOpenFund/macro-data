@@ -8,6 +8,19 @@
   Unemployment is now known the morning of its release instead of up to a month later, so it no
   longer needs an exemption from the daily check. 2001-2004 comes from the Commission's press
   corner (176 releases listed in the package). An unknown wording is refused, never guessed.
+- **The daily job keeps only what is new.** ALFRED: a small request per series lists its vintage
+  dates, and its history is fetched only when one is missing from the archive (always during the 2
+  days after a vintage, and in full every 30 days; `fetch --source alfred --full` fetches
+  everything). Other sources: an answer identical to the previous one is recorded without storing
+  its payload again. The report counts the series left `unchanged`.
+- The build reads the archive one answer at a time and keeps only changes: a new capture adds
+  little to the memory it needs, and the whole FRED-MD/QD history (1999 to 2026, 1.1 million rows)
+  is built under 1 GB. The rows are the same. A corrigendum stated by several captures of a listing
+  is reported once.
+- Older versions cannot read an archive that holds such short records: do not go back to one with
+  the same archive.
+- NAS compose: the catalogue password goes through `PGPASSWORD`, no longer inside the catalogue
+  string; reports redact it too.
 - **Corrected dates, visible to users.** 42 entries of `calendar/date_corrections.toml` give the
   right time to vintages their provider dated before publication (ECB vintages of the eve of a
   Eurostat release or filed under the wrong month, US PCE prices published at 10:00, H.15 yields of

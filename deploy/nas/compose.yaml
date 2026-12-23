@@ -18,7 +18,9 @@ services:
       TZ: Europe/Paris
       MACRO_DATA_DAILY_CRON: ${MACRO_DATA_DAILY_CRON:-45 6 * * *}
       OPEN_DATA_STORE_DATA_ROOT: /data
-      OPEN_DATA_STORE_CATALOG: "postgres:dbname=${OPEN_DATA_STORE_CATALOG_DB:?set} host=catalog user=lake_publisher password=${OPEN_DATA_STORE_PUBLISHER_PASSWORD:?set}"
+      # No password in the catalogue string (DuckDB lists it): libpq reads PGPASSWORD instead.
+      OPEN_DATA_STORE_CATALOG: "postgres:dbname=${OPEN_DATA_STORE_CATALOG_DB:?set} host=catalog user=lake_publisher"
+      PGPASSWORD: ${OPEN_DATA_STORE_PUBLISHER_PASSWORD:?set}
       MACRO_DATA_ARCHIVE: /private/archive
       MACRO_DATA_REPORTS: /private/reports
       MACRO_DATA_BACKUP_DIR: /data/backups

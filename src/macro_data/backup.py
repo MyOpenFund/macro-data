@@ -55,7 +55,10 @@ def dump_catalog(catalog: str, directory: Path, *, run=subprocess.run) -> Path:
     proc = run(["pg_dump", "-Fc", "-f", str(part)], env=env, capture_output=True, text=True)
     if proc.returncode != 0:
         part.unlink(missing_ok=True)
-        msg = (proc.stderr or "").replace(params.get("password", "\0"), "***")[:300]
+        msg = proc.stderr or ""
+        for secret in {params.get("password"), env.get("PGPASSWORD")} - {None, ""}:
+            msg = msg.replace(secret, "***")
+        msg = msg[:300]
         raise BackupError(f"pg_dump failed: {msg}")
     part.rename(final)
     return final

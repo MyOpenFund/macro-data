@@ -23,7 +23,7 @@ from __future__ import annotations
 import json
 import os
 import re
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from datetime import UTC, date, datetime, timedelta
 
 import pyarrow as pa
@@ -189,9 +189,18 @@ class FredAdapter:
             offset += len(got)
         return results, dates
 
-    def _observations(self, key: str) -> Iterator[FetchResult]:
+    def observations_unless(self, key: str, known: Iterable[date]) -> Iterator[FetchResult]:
+        """The observations of a series, or nothing when FRED lists no vintage date beside the
+        ``known`` ones: one small request instead of the whole history."""
+        yield from self._observations(key, frozenset(known))
+
+    def _observations(
+        self, key: str, known: frozenset[date] | None = None
+    ) -> Iterator[FetchResult]:
         group = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
         vd_results, dates = self._vintage_dates(key, group)
+        if known is not None and known == set(dates):
+            return
         yield from vd_results
         windows = vintage_windows(dates, VINTAGES_PER_WINDOW)
         for w, (start, end) in enumerate(windows):

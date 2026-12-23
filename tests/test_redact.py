@@ -296,3 +296,10 @@ def test_an_unexpected_error_keeps_its_place_and_exit_code(monkeypatch, tmp_path
     out, err = capsys.readouterr()
     assert out == "" and "S3CRET" not in err
     assert "in boom" in err and "macro-data: error: RuntimeError: outer: " in err
+
+
+def test_the_password_of_libpq_is_scrubbed(monkeypatch):
+    monkeypatch.setenv("PGPASSWORD", "s3cret-of-the-lake")
+    assert "s3cret" not in scrub("FATAL: could not log in with s3cret-of-the-lake")
+    monkeypatch.setenv("PGPASSWORD", "")
+    assert scrub("a plain message") == "a plain message"

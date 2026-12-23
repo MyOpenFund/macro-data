@@ -14,7 +14,7 @@ import os
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Literal
 
@@ -29,7 +29,7 @@ from open_data_store.writer.batch import write_batch
 from macro_data import RULE_VERSION
 from macro_data.adapters.base import Adapter, FetchRequest, MissingKeyError, ParseError
 from macro_data.adapters.fredmd import generated_entries_all
-from macro_data.archive import RawArchive
+from macro_data.archive import ArchiveError, FetchResult, RawArchive
 from macro_data.build import (
     CALENDAR_SOURCES,
     BuildResult,
@@ -56,6 +56,7 @@ __all__ = [
     "build_fetch_log",
     "exit_code",
     "fetch",
+    "fetch_new_vintages",
     "full_catalog",
     "new_run_id",
     "publish",
@@ -141,27 +142,109 @@ def fetch(
     for req in requests:
         for key in req.keys:
             one = FetchRequest(req.kind, (key,), req.start, req.end)
-            try:
-                for r in adapter.fetch(one):
-                    if write:
-                        archive.put(r)
-                    res.counts["fetched"] = res.counts.get("fetched", 0) + 1
-                    if r.kind != "index":
-                        adapter.parse(r)  # a layout change fails here, payload kept archived
-            except (HttpError, MissingKeyError) as exc:
-                res.findings.append(Finding("fetch_failed", key, str(exc)))
-                res.worsen("error")
+            if not _fetch_key(res, adapter, key, adapter.fetch(one), archive if write else None):
                 return res
-            except ParseError as exc:
-                res.findings.append(Finding("parse_error", key, str(exc)))
-                res.worsen("error")
     return res
+
+
+def _fetch_key(
+    res: StepResult,
+    adapter: Adapter,
+    key: str,
+    answers: Iterable[FetchResult],
+    archive: RawArchive | None,
+) -> bool:
+    """Archive and check the answers for one key; False when the remaining keys must wait."""
+    try:
+        for r in answers:
+            if archive is not None:
+                archive.put(r)
+            res.counts["fetched"] = res.counts.get("fetched", 0) + 1
+            if r.kind == "vintage" and hasattr(adapter, "check"):
+                adapter.check(r)
+            elif r.kind != "index":
+                adapter.parse(r)  # a layout change fails here, payload kept archived
+    except (HttpError, MissingKeyError) as exc:
+        res.findings.append(Finding("fetch_failed", key, str(exc)))
+        res.worsen("error")
+        return False
+    except ParseError as exc:
+        res.findings.append(Finding("parse_error", key, str(exc)))
+        res.worsen("error")
+    return True
+
+
+# A vintage date can be listed before its observations are served: a series is fetched again until
+# this many days after its last vintage date.
+SETTLE_DAYS = 2
+# FRED can rewrite the past without a new vintage date: every series is fetched in full this often.
+FULL_FETCH_DAYS = 30
+
+
+def fetch_new_vintages(
+    adapter,
+    keys: Sequence[str],
+    archive: RawArchive,
+    *,
+    now: datetime | None = None,
+    settle_days: int = SETTLE_DAYS,
+    full_fetch_days: int = FULL_FETCH_DAYS,
+) -> StepResult:
+    """Fetch the ALFRED series that have a vintage date the archive lacks; the others are counted
+    (``unchanged``) and nothing is archived for them, their vintages being dated by FRED itself.
+    Without a complete, readable and recent enough archived fetch, a series is fetched."""
+    now = (now or datetime.now(UTC)).astimezone(UTC)
+    res = StepResult("fetch", counts={"fetched": 0, "unchanged": 0})
+    for key in keys:
+        known = _known_vintages(adapter, archive, key, now, settle_days, full_fetch_days)
+        before = res.counts["fetched"], len(res.findings)
+        answers = (
+            adapter.fetch(FetchRequest("observations", (key,)))
+            if known is None
+            else adapter.observations_unless(key, known)
+        )
+        if not _fetch_key(res, adapter, key, answers, archive):
+            return res
+        if (res.counts["fetched"], len(res.findings)) == before:
+            res.counts["unchanged"] += 1
+    return res
+
+
+def _known_vintages(
+    adapter, archive: RawArchive, key: str, now: datetime, settle_days: int, full_fetch_days: int
+) -> set[date] | None:
+    """Vintage dates of the newest fetch of a series, when that fetch can stand for today's."""
+    groups: dict[str, list[tuple[str, FetchResult]]] = {}
+    for ref, r in archive.iter_headers(adapter.source_code, "observations", key):
+        groups.setdefault(r.request.get("fetch_group", ref), []).append((ref, r))
+    if not groups:
+        return None
+    group, pages = max(groups.items(), key=lambda g: g[1][0][1].fetched_at)
+    at = min(r.fetched_at for _, r in pages)
+    if not _complete([r for _, r in pages]) or now - at > timedelta(days=full_fetch_days):
+        return None
+    try:
+        for ref, _ in pages:
+            adapter.parse(archive.get(ref))
+        dates = {
+            d
+            for ref, r in archive.iter_headers(adapter.source_code, "vintagedates", key)
+            if r.request.get("fetch_group") == group
+            for d in adapter.parse(archive.get(ref))["vintage_day"].to_pylist()
+        }
+    except (ParseError, ArchiveError):  # unreadable, or a payload file is lost: fetched again
+        return None
+    if not dates or at.date() <= max(dates) + timedelta(days=settle_days):
+        return None
+    return dates
 
 
 def complete_keys(archive: RawArchive, source_code: str) -> set[str]:
     """Provider keys with at least one complete fetch in the archive."""
     return {
-        pages[0].request_key for _fid, pages in _groups(archive, source_code) if _complete(pages)
+        pages[0].request_key
+        for _fid, pages, _refs in _groups(archive, source_code)
+        if _complete(pages)
     }
 
 
@@ -288,7 +371,7 @@ def build_fetch_log(
                 "request": json.dumps(dict(r.request), sort_keys=True),
                 "status": status if status in ("ok", "empty", "partial") else "error",
                 "payload_bytes": len(r.payload),
-                "archive_ref": ref,
+                "archive_ref": archive.payload_ref(ref),
                 "payload_sha256": hashlib.sha256(r.payload).hexdigest(),
             }
         )

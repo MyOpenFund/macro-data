@@ -41,6 +41,38 @@ def test_never_overwrites_different_bytes(archive):
         archive.get(ref)
 
 
+def test_a_repeated_answer_keeps_its_record_and_not_its_payload(archive):
+    days = [datetime(2026, 12, d, tzinfo=UTC) for d in range(18, 22)]
+    refs = [archive.put(fr(p, at=d)) for p, d in zip((b"1", b"1", b"1", b"2"), days, strict=True)]
+    assert len(list(archive.root.rglob("*.bin"))) == 2
+    assert len(list(archive.root.rglob("*.json"))) == 4
+    assert [r.payload for _, r in archive.iter("alfred")] == [b"1", b"1", b"1", b"2"]
+    assert [r.fetched_at for _, r in archive.iter("alfred")] == days
+    assert [archive.payload_ref(r) for r in refs] == [refs[0], refs[0], refs[0], refs[3]]
+    assert archive.put(fr(b"1", at=days[2])) == refs[2]  # idempotent
+    # back to an older answer: compared with the newest one only, so stored
+    back = archive.put(fr(b"1", at=datetime(2026, 12, 23, tzinfo=UTC)))
+    assert archive.payload_ref(back) == back
+    # another request never shares a payload
+    other = archive.put(fr(b"1", at=days[1], key="PAYEMS"))
+    assert archive.payload_ref(other) == other
+
+
+def test_a_damaged_payload_is_not_repeated(archive):
+    first = archive.put(fr(b"one"))
+    (archive.root / first).write_bytes(b"tampered")
+    again = archive.put(fr(b"one", at=datetime(2026, 12, 19, tzinfo=UTC)))
+    assert archive.get(again).payload == b"one"
+
+
+def test_headers_come_without_payload(archive):
+    ref = archive.put(fr(b"1", series_id="CPILFESL", page="0"))
+    archive.put(fr(b"2", key="PAYEMS"))
+    ((got, header),) = archive.iter_headers("alfred", "observations", "CPILFESL")
+    assert got == ref and header.payload == b"" and header.request["page"] == "0"
+    assert len(list(archive.iter_headers("alfred"))) == 2
+
+
 def test_iter_order(archive):
     late = fr(b"2", at=datetime(2026, 12, 19, tzinfo=UTC))
     early = fr(b"1", at=datetime(2026, 12, 18, tzinfo=UTC))

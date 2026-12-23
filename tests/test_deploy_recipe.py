@@ -1,6 +1,7 @@
 import re
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -77,4 +78,15 @@ def test_libpq_params_and_dump(tmp_path):
             tmp_path,
             run=lambda *a, **k: Proc(1, "auth failed for s3cret"),
         )
+    assert "s3cret" not in str(exc.value)
+
+
+def test_a_failed_dump_never_shows_the_password_of_libpq(tmp_path, monkeypatch):
+    monkeypatch.setenv("PGPASSWORD", "s3cret-of-the-lake")
+
+    def ko(cmd, **kw):
+        return SimpleNamespace(returncode=1, stderr="no entry for s3cret-of-the-lake")
+
+    with pytest.raises(BackupError) as exc:
+        dump_catalog("postgres:dbname=lake host=h user=u", tmp_path, run=ko)
     assert "s3cret" not in str(exc.value)
