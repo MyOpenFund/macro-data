@@ -9,13 +9,18 @@
 - **expected**, always known strictly before ``released_at`` (asserted for every row):
   - ``naive``: AR(p), p ≤ ``max_p`` by BIC, fitted on the transformed series of the vintage
     known just before the release, over a ``window_years`` window; one-step forecast. Skipped
-    when that vintage does not end at the period before (finding ``naive_gap``).
+    when that vintage does not end at the period before (finding ``naive_gap``). Version 2
+    (``NAIVE_V2``, the default): no row when the fitted AR is unstable (largest root at
+    ``max_root`` or above, finding ``naive_unstable_fit``), and a period never published drops
+    only the regression rows and forecasts whose lags touch it, where version 1 restarts its
+    window after it.
   - ``nowcast``: the last nowcast of the target period known before the release (Cleveland Fed
     for CPI/PCE m/m, GDPNow for US GDP q/q SAAR; ``NOWCAST_FOR``).
   - ``survey``: quarterly releases only: the latest Philadelphia Fed SPF round published before
     the release, growth from its own h1 (jump-off) and h2 (current quarter) levels (US GDP).
 - ``surprise_std`` = surprise / std of the method's past surprises released before, null under
-  ``min_history``.
+  ``min_history``. ``naive`` version 2: 1.4826 × their median absolute deviation over the last
+  ``scale_years`` (at least the last ``min_history``), which one extreme month does not move.
 - ``known_at`` = the latest of its inputs' ``known_at`` (spec §17 S4), equal to ``released_at``
   in the normal case. ``method_version`` and ``params_json`` record the parameterisation: a new
   parameterisation is a new version, old rows stay.
@@ -33,7 +38,7 @@ import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
-from statistics import stdev
+from statistics import median, stdev
 from typing import Any
 
 import numpy as np
@@ -49,6 +54,7 @@ from macro_data.models.ar import fit_ar, forecast_one
 
 __all__ = [
     "NAIVE_V1",
+    "NAIVE_V2",
     "NOWCAST_FOR",
     "NOWCAST_V1",
     "SURVEY_FOR",
@@ -63,6 +69,7 @@ EPSILON = timedelta(microseconds=1)
 # AR estimation needs at least this many target observations per parameter for a lag order to
 # be a candidate (a saturated fit on a short tier-B history is degenerate).
 MIN_OBS_PER_PARAM = 3
+MAD_TO_STD = 1.4826  # the median absolute deviation of a normal variable × this = its std
 
 
 @dataclass(frozen=True)
@@ -73,6 +80,20 @@ class MethodSpec:
 
 
 NAIVE_V1 = MethodSpec("naive", 1, {"max_p": 4, "window_years": 10})
+# ``root_tol``: a root of 1 up to rounding is refused whatever the linear algebra library.
+NAIVE_V2 = MethodSpec(
+    "naive",
+    2,
+    {
+        "max_p": 4,
+        "window_years": 10,
+        "holes": "drop_rows",
+        "max_root": 1.0,
+        "root_tol": 1e-9,
+        "scale": "mad",
+        "scale_years": 5,
+    },
+)
 NOWCAST_V1 = MethodSpec("nowcast", 1, {})
 SURVEY_V1 = MethodSpec("survey", 1, {"granularity": "quarterly"})
 
@@ -194,7 +215,7 @@ def compute_surprises(
     catalog: Catalog,
     *,
     series_ids: Sequence[str] | None = None,
-    methods: Sequence[MethodSpec] = (NAIVE_V1, NOWCAST_V1, SURVEY_V1),
+    methods: Sequence[MethodSpec] = (NAIVE_V2, NOWCAST_V1, SURVEY_V1),
     since: date | None = None,
     rule_version: int = RULE_VERSION,
     min_history: int = 24,
@@ -248,6 +269,7 @@ def compute_surprises(
         history: dict[tuple[str, int], list[tuple[datetime, float]]] = {}
         for first in sorted(firsts, key=lambda r: r["known_at"]):
             released = first["known_at"]
+            wanted_row = since is None or released.date() >= since
             start = first["period_start"]
             at_release = vint.asof(released)
             levels = {d: r["value"] for d, r in at_release.items()}
@@ -274,9 +296,14 @@ def compute_surprises(
                 exp = _expected(
                     spec, sid, entry, start, released, kind, vint, nowcasts, survey, findings
                 )
+                if isinstance(exp, Finding):  # a refusal by design: said once, for its release
+                    if wanted_row:
+                        findings.append(exp)
+                    continue
                 if exp is None:
                     continue
-                expected, exp_known, exp_source = exp
+                expected, exp_known, exp_source, *used = exp
+                row_params = {**dict(spec.params), **(used[0] if used else {})}
                 if not exp_known < released:
                     raise ValueError(
                         f"{sid} {first['period']} {spec.method}: expectation known "
@@ -284,13 +311,15 @@ def compute_surprises(
                     )
                 surprise = actual - expected
                 key = (spec.method, spec.version)
-                past = [s for r, s in history.get(key, []) if r < released]
-                std = None
-                if len(past) >= min_history:
-                    sd = stdev(past)
-                    std = surprise / sd if sd > 0 else None
-                history.setdefault(key, []).append((released, surprise))
-                if since is not None and released.date() < since:
+                past = history.setdefault(key, [])
+                if spec.params.get("scale") == "mad":
+                    years = int(spec.params["scale_years"])
+                    scale, row_params["scale_n"] = _mad_scale(past, released, years, min_history)
+                else:
+                    scale = _std_scale(past, released, min_history)
+                std = surprise / scale if scale else None
+                past.append((released, surprise))
+                if not wanted_row:
                     continue
                 known = max([*inputs_known, exp_known])
                 out.append(
@@ -320,7 +349,7 @@ def compute_surprises(
                         "expectation_source": exp_source,
                         "expectation_known_at": exp_known,
                         "params_json": json.dumps(
-                            {**dict(spec.params), "min_history": min_history}, sort_keys=True
+                            {**row_params, "min_history": min_history}, sort_keys=True
                         ),
                     }
                 )
@@ -329,6 +358,25 @@ def compute_surprises(
     if table.num_rows:
         table = conform(MACRO_SURPRISES, table)
     return SurpriseResult(table, findings)
+
+
+def _std_scale(past, released: datetime, min_history: int) -> float | None:
+    """Standard deviation of every surprise released before."""
+    values = [s for r, s in past if r < released]
+    return stdev(values) if len(values) >= min_history else None
+
+
+def _mad_scale(past, released: datetime, years: int, min_history: int) -> tuple[float | None, int]:
+    """(robust scale, surprises used): 1.4826 × the median absolute deviation about the median
+    of the surprises released before, over the last ``years`` (366 days each) or, when they hold
+    fewer, the last ``min_history`` (quarterly series). None under ``min_history`` or when 0."""
+    before = [(r, s) for r, s in past if r < released]
+    if len(before) < min_history:
+        return None, len(before)
+    recent = [s for r, s in before if r >= released - timedelta(days=366 * years)]
+    values = recent if len(recent) >= min_history else [s for _, s in before[-min_history:]]
+    middle = median(values)
+    return MAD_TO_STD * median(abs(s - middle) for s in values) or None, len(values)
 
 
 def _expected(spec, sid, entry, start, released, kind, vint, nowcasts, survey, findings):
@@ -395,6 +443,8 @@ def _naive(spec, sid, entry, start, before, kind, vint, findings):
     if not periods or periods[-1] != _prev(start, entry.frequency):
         findings.append(Finding("naive_gap", sid, start.isoformat()))
         return None
+    if spec.params.get("holes") == "drop_rows":
+        return _naive_on_grid(spec, sid, entry, start, floor, kind, vintage, levels, findings)
     # a consecutive run ending just before the period: a missing period never compresses lags
     run = [periods[-1]]
     for d in reversed(periods[:-1]):
@@ -417,3 +467,31 @@ def _naive(spec, sid, entry, start, before, kind, vint, findings):
     y = np.array(ys)
     known = max(vintage[d]["known_at"] for d in periods)
     return forecast_one(fit, y), known, "ar_bic"
+
+
+def _naive_on_grid(spec, sid, entry, start, floor, kind, vintage, levels, findings):
+    """Version 2: the window is the calendar grid back to ``floor``; a period missing from the
+    vintage, or without the base of its transform, is a hole (NaN)."""
+    grid = [_prev(start, entry.frequency)]
+    while (d := _prev(grid[-1], entry.frequency)) >= floor:
+        grid.append(d)
+    grid.reverse()
+    values = (transform(levels, d, kind, entry.frequency) for d in grid)
+    y = np.array([math.nan if v is None else v for v in values], dtype=float)
+    try:
+        fit = fit_ar(
+            y, max_p=int(spec.params["max_p"]), min_obs_per_param=MIN_OBS_PER_PARAM, holes=True
+        )
+    except ValueError:
+        n = int(np.isfinite(y).sum())
+        findings.append(Finding("naive_short_history", sid, f"{start} ({n} points)"))
+        return None
+    expected = forecast_one(fit, y)
+    if not math.isfinite(expected):  # a lag the forecast needs was never published
+        findings.append(Finding("naive_gap", sid, start.isoformat()))
+        return None
+    if fit.root >= spec.params["max_root"] - spec.params["root_tol"]:
+        return Finding("naive_unstable_fit", sid, f"{start} root={fit.root:.6f} p={fit.p}")
+    known = max(vintage[d]["known_at"] for d in grid if d in vintage)
+    used = {"n_obs": fit.n_obs, "p": fit.p, "root": round(fit.root, 6)}
+    return expected, known, "ar_bic", used
