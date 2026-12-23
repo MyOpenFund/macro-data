@@ -22,7 +22,8 @@ surprise whose ``known_at`` is after ``as_of``. Macro rules on top of it:
   they are compared and a ``SegmentDivergence`` warning is raised beyond the tolerance.
 - **First releases (spec §17 S2, S5).** ``first_release`` prefers the entry's
   ``first_release_source`` (e.g. Eurostat news releases for flashes) when it has the period, and
-  excludes ``initial_backfill`` rows (history carried by a series' first ALFRED vintage).
+  excludes ``initial_backfill`` rows (history carried by a series' first vintage, added by a later
+  one, or in its first FRED-MD/QD file: ``build._initial_backfill``).
 - **Tiers.** Tier-C rows are excluded unless ``allow_tier_c=True``; then, for periods with no row
   known at ``as_of``, the earliest captured value is returned, labelled ``C``, with a
   ``TierCWarning``. Never for confirmatory backtests.

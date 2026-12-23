@@ -103,10 +103,6 @@ MATCH_WINDOW_DAYS = 10
 # observed when published (a capture gap or a backfill): tier C at the capture, not tier B.
 MAX_CAPTURE_LAG_DAYS = 7
 EURO_PROVIDERS = frozenset({"eurostat", "ecb", "bundesbank"})
-# Spec §17 S2 (``initial_backfill``): in a series' first ALFRED vintage, only the latest period
-# can be a first print; every earlier period was released (and possibly revised) before ALFRED
-# recorded it. Tighter than the spec's "more than one release cycle" wording: no lag to tune, and
-# a fast release (payrolls, claims) never passes a revised value off as a first print.
 
 
 @dataclass(frozen=True)
@@ -445,6 +441,47 @@ def _snapshot_versions(
     return out
 
 
+def _initial_backfill(
+    versions: Mapping[tuple[str, str], list[_Version]], source_code: str
+) -> set[tuple[str, str, tuple]]:
+    """(provider key, period, version order) of the rows that bring history already published
+    elsewhere, never a first print (``initial_backfill``; spec §17 S2, strict rule, extended):
+
+    - in a series' first vintage, every period but the latest was released (and possibly revised)
+      before the source recorded it. No lag to tune, and a fast release (payrolls, claims) never
+      passes a revised value off as a first print;
+    - in a later vintage, so was every new period older than one already known: history the
+      source added later (US payrolls 1939-1950 in the vintage of 1961-11-04) or a hole filled
+      late. New periods after the latest known one are first prints, even several at once (the
+      October and November 2025 payrolls);
+    - a FRED-MD/QD series' first file is backfill as a whole, its latest period included: the
+      file is a monthly snapshot of FRED, so that value may be a revision too.
+
+    Forecasts have no history to backfill; captures are tier C instead.
+    """
+    whole_first = source_code == "fredmd"
+    if source_code in FORECAST_SOURCES or not (whole_first or source_code in VINTAGE_DATED):
+        return set()
+    entered: dict[str, dict[tuple, list[tuple[date, str]]]] = defaultdict(lambda: defaultdict(list))
+    for (key, period), vs in versions.items():
+        first = next((v for v in vs if v.status != "withdrawn"), None)
+        if first is not None:
+            entered[key][first.order].append((first.period_start, period))
+    out = set()
+    for key, vintages in entered.items():
+        top: date | None = None  # latest period known before the vintage
+        for order in sorted(vintages):
+            new = vintages[order]
+            newest = max(start for start, _ in new)
+            if top is None:
+                old = [p for start, p in new if whole_first or start < newest]
+            else:
+                old = [p for start, p in new if start < top]
+            out |= {(key, p, order) for p in old}
+            top = newest if top is None else max(top, newest)
+    return out
+
+
 def build_observations(
     archive: RawArchive,
     catalog: Catalog,
@@ -541,18 +578,7 @@ def build_observations(
             if v.vintage_day is None:
                 first_capture[key] = min(first_capture.get(key, v.fetched_at), v.fetched_at)
 
-    first_vintage: dict[str, date] = {}
-    for (key, _period), vs in versions.items():
-        for v in vs:
-            if v.vintage_day is not None and v.status != "withdrawn":
-                first_vintage[key] = min(first_vintage.get(key, v.vintage_day), v.vintage_day)
-    # latest period present in each series' first vintage: the only possible first print there
-    first_vintage_top: dict[str, date] = {}
-    for (key, _period), vs in versions.items():
-        for v in vs:
-            if v.vintage_day is not None and v.vintage_day == first_vintage.get(key):
-                top = first_vintage_top.get(key, v.period_start)
-                first_vintage_top[key] = max(top, v.period_start)
+    backfill = _initial_backfill(versions, source_code)
     rows = []
     for (key, period), vs in sorted(versions.items()):
         try:
@@ -644,12 +670,6 @@ def build_observations(
                         )
             if last_known is not None and known.at <= last_known:
                 known = _later_than(v, entry.release_id, rules, source_code, last_known)
-            backfill_flag = bool(
-                source_code not in FORECAST_SOURCES  # forecasts, not history
-                and v.vintage_day is not None
-                and v.vintage_day == first_vintage.get(key)
-                and v.period_start < first_vintage_top[key]
-            )
             last_state, last_known = state, known.at
             if known.at > now:
                 findings.append(Finding("held_back_future", key, f"{period} at {known.at}"))
@@ -677,7 +697,7 @@ def build_observations(
                     ),
                     "fetch_id": v.fetch_id,
                     "observed_at": v.observed_at,
-                    "initial_backfill": backfill_flag,
+                    "initial_backfill": (key, period, v.order) in backfill,
                 }
             )
     rows.sort(key=lambda r: (r["provider_key"], r["valid_date"], r["known_at"]))
