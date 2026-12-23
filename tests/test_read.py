@@ -455,6 +455,39 @@ def test_withheld_counts_only_periods_the_result_lacks(tmp_path):
             assert values(read.series_asof(store, "us_gdp_real", utc(2008, 12, 1))) == []
 
 
+def test_first_release_does_not_blame_a_capture_for_backfill(tmp_path):
+    # the ECB's first vintage carried these months: no first print, captured or not
+    rows = [
+        {**r, "initial_backfill": True} if r["source_code"] == "ecb_rtd" else r for r in hicp_rows()
+    ]
+    with make_store(tmp_path, "s", rows, cat=load_catalog()) as store:
+        with pytest.warns(read.TierCWithheldWarning, match="1 period "):  # November: capture only
+            assert values(read.first_release(store, "ea_hicp_yoy")) == []
+
+
+def test_withheld_count_is_what_allow_tier_c_returns(tmp_path):
+    rows = [
+        obs("GDPC1", Q3, 100.0, utc(2026, 11, 2), tier="C"),
+        obs("GDPC1", Q3, 100.5, utc(2026, 11, 9), tier="C"),  # captured twice: one period
+        obs("GDPC1", Q4, None, utc(2026, 11, 2), tier="C", status="withdrawn"),
+    ]
+    with make_store(tmp_path, "s", rows) as store:
+        with pytest.warns(read.TierCWithheldWarning, match="1 period "):
+            read.series_asof(store, "us_gdp_real", utc(2026, 11, 25))
+        with pytest.warns(read.TierCWarning):
+            t = read.series_asof(store, "us_gdp_real", utc(2026, 11, 25), allow_tier_c=True)
+        assert values(t) == [("2008Q3", 100.0)]
+
+
+def test_surprises_never_warn_about_captures(tmp_path):
+    from macro_data.surprises import compute_surprises
+
+    with make_store(tmp_path, "s", hicp_rows(), cat=load_catalog()) as store:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            compute_surprises(store, load_catalog(), series_ids=["ea_hicp_yoy"])
+
+
 def test_first_release_and_matrix_warn_when_withheld(tmp_path):
     rows = [
         obs("GDPC1", Q3, 100.0, utc(2026, 11, 2), tier="C"),

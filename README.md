@@ -169,7 +169,7 @@ Every choice the method does not fix is a parameter with a documented default.
 | dump before publishing | `MACRO_DATA_BACKUP_DIR` | `publish --write` | the store's convention |
 | curve capture lag | 7 days | `build_observations(max_capture_lag_days=)` | a point first seen later than this after publication was not observed then: tier C |
 | calendar dating | schedules captured before the event only | `build.calendar_times` | a later capture never re-dates built rows |
-| RTD → Eurostat boundary | RTD vintages to 2027-12-31, Eurostat captures from 2028-01-01 | `catalog/ea_core.toml` | captured history is tier C, refused by reads: an earlier switch would empty the series |
+| RTD → Eurostat boundary | RTD vintages to 2027-12-31, Eurostat captures from 2028-01-01 | `catalog/ea_core.toml` | captured history is tier C, refused by reads: an earlier switch would empty the series. Until then `ea_unemployment_rate` has its first print at the ECB bulletin, so the daily job reports it missing on each release day |
 | daily release check | first-print rounds only (single, advance, preliminary flash, HICP flash), since the last `--write` run that read the releases, at most 7 days back | `daily.FIRST_PRINT_ROUNDS`, `run_daily(max_catch_up_days=)` | a revision round brings no first print; a skipped day is caught up |
 | daily degrading findings | only those absent from the `--write` runs of the last 7 days whose outcome reached ntfy (or needed not) | `daily.verdict`, `daily._history` | the build re-reads the whole archive every day |
 | weights-only corrigendum | a weights statement within 300 characters of the correction notice | `adapters/eurostat_releases.py` `NOTICE_WINDOW` | Marc's rule 2026-12-20: explicit text and no `rr` on a rate |

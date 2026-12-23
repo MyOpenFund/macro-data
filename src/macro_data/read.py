@@ -201,7 +201,8 @@ def _warn_withheld(series_id: str, periods: set[date], why: str) -> None:
 
 def _tier_c_periods(store, seg: dict, until: date) -> set[date]:
     """Periods started by ``until`` that a provider series holds as tier C, whenever captured (a
-    capture is made after the history it carries); only dates are read, never a value."""
+    capture is made after the history it carries), as ``allow_tier_c`` returns them; no value is
+    read."""
     t = store.read_asof(
         MACRO_OBSERVATIONS.table_name,
         datetime.now(UTC),
@@ -211,10 +212,18 @@ def _tier_c_periods(store, seg: dict, until: date) -> set[date]:
             "rule_version": seg["rule_version"],
             "pit_tier": "C",
         },
-        columns=["valid_date"],
+        columns=["valid_date", "known_at", "status"],
         vintages=True,
     )
-    return {d for d in t["valid_date"].to_pylist() if d <= until}
+    return {d for d, r in _first_captures(t.to_pylist()).items() if d <= until}
+
+
+def _first_captures(rows: list[dict]) -> dict[date, dict]:
+    """The earliest tier-C capture of each period; none for one captured as withdrawn."""
+    first: dict[date, dict] = {}
+    for r in sorted(rows, key=lambda r: r["known_at"]):
+        first.setdefault(r["valid_date"], r)
+    return {d: r for d, r in first.items() if r["status"] != "withdrawn"}
 
 
 def _table(rows: list[dict]) -> pa.Table:
@@ -287,10 +296,7 @@ def series_asof(
     rows = [r for r in latest.values() if r["status"] != "withdrawn"]
     if allow_tier_c:
         later_c = [r for r in _versions(store, seg, datetime.now(UTC)) if r["pit_tier"] == "C"]
-        first_c: dict[date, dict] = {}
-        for r in sorted(later_c, key=lambda r: r["known_at"]):
-            first_c.setdefault(r["valid_date"], r)
-        extra = [r for d, r in first_c.items() if d not in latest and r["status"] != "withdrawn"]
+        extra = [r for d, r in _first_captures(later_c).items() if d not in latest]
         if extra:
             warnings.warn(
                 f"{series_id}: {len(extra)} tier-C values (latest-only history, earliest capture) "
@@ -357,10 +363,10 @@ def first_release(store, series_id: str, *, as_of: datetime | None = None) -> pa
     The entry's first-release source wins where it has the period, unless the revision source
     printed it earlier; a period first seen as ``initial_backfill`` or in a tier-C capture has no
     first release from that source (``TierCWithheldWarning`` counts the latter)."""
-    first, captured = _first_releases(store, series_id, as_of)
+    first, withheld = _first_releases(store, series_id, as_of)
     _warn_withheld(
         series_id,
-        captured - set(first),
+        withheld,
         "first seen in a tier-C capture (latest-only history): their first release is unknown",
     )
     return _table(list(first.values()))
@@ -369,7 +375,8 @@ def first_release(store, series_id: str, *, as_of: datetime | None = None) -> pa
 def _first_releases(
     store, series_id: str, as_of: datetime | None = None
 ) -> tuple[dict[date, dict], set[date]]:
-    """(first release per period, periods with a tier-C capture), known at as_of."""
+    """(first release per period, periods without one because of a tier-C capture), known at
+    as_of. A period also carried as ``initial_backfill`` has none whatever the captures."""
     as_of = _aware(as_of, "as_of")
     revision, first_source = _by_segment(store, series_id, as_of, captures=True)
     first = _first_per_period(revision)
@@ -377,8 +384,10 @@ def _first_releases(
         # the first-release source wins unless the revision source printed the period earlier
         if d not in first or r["known_at"] <= first[d]["known_at"]:
             first[d] = r
-    captured = {r["valid_date"] for r in [*revision, *first_source] if r["pit_tier"] == "C"}
-    return first, captured
+    rows = [*revision, *first_source]
+    captured = {r["valid_date"] for r in rows if r["pit_tier"] == "C"}
+    backfilled = {r["valid_date"] for r in rows if r["initial_backfill"]}
+    return first, captured - set(first) - backfilled
 
 
 def vintage_matrix(
