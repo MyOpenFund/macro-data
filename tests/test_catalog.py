@@ -38,7 +38,7 @@ def entry(sid="us_gdp_real", segments=None):
 
 def test_load_us_core():
     cat = load_catalog()
-    # spec §7 US core list: 14 series (the plan's "15" counted one twice)
+    # spec §7 US core list: 14 series (the plan's "15" counted one twice), and the 3 longer ones
     core = [
         e
         for e in cat.entries.values()
@@ -46,12 +46,31 @@ def test_load_us_core():
         and e.area == "us"
         and not e.series_id.startswith(("us_spf_", "us_nowcast_", "us_cleveland_actual_"))
     ]
-    assert len(core) == 14
+    assert len(core) == 17
     assert all(re.fullmatch(SERIES_ID_RE, s) for s in cat.entries)
     cpi = cat.entries["us_cpi_core_sa_index"]
     assert cpi.segments == (Segment("alfred", "CPILFESL", None, None),)
     assert cpi.headline_transform == "mom_pct" and cpi.surprise_methods == ("nowcast", "naive")
     assert cpi.release_id == "bls.cpi"
+
+
+def test_longer_us_series_stay_apart_from_their_modern_sibling():
+    # another definition or population: a separate series, never a segment of the modern one
+    cat = load_catalog()
+    for sid, code, sibling in (
+        ("us_cpi_nsa_index", "CPIAUCNS", "us_cpi_sa_index"),
+        ("us_ahe_production", "AHETPI", "us_ahe_private"),
+        ("us_retail_sales_sic", "RETAIL", "us_retail_sales"),
+    ):
+        e = cat.entries[sid]
+        assert [s.provider_key for s in e.segments] == [code]
+        assert len(cat.entries[sibling].segments) == 1
+        assert e.pit_tier == "A" and e.release_id == cat.entries[sibling].release_id
+        assert e.surprise_methods == ()
+    # a monthly change of an unadjusted index is mostly seasonal
+    assert cat.entries["us_cpi_nsa_index"].headline_transform == "yoy"
+    # discontinued in 2001, still readable today
+    assert cat.entries["us_retail_sales_sic"].segments[0].covers(date(2026, 12, 23))
 
 
 def test_duplicate_series_id_refused(tmp_path):

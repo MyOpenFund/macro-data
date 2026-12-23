@@ -116,7 +116,7 @@ def test_future_release_known_at_is_fetch_time(archive):
     assert r["known_at"] == utc(2026, 11, 20) and r["released_at"] is None
     assert r["scheduled_at"] == utc(2026, 12, 10, 13, 30)
     assert (r["known_at_kind"], r["known_at_basis"]) == ("collected", "fetch_time")
-    assert r["series_ids"] == "us_cpi_core_sa_index,us_cpi_sa_index"
+    assert r["series_ids"] == "us_cpi_core_sa_index,us_cpi_nsa_index,us_cpi_sa_index"
     put(archive, cal(ev("20261210", "083000")), utc(2026, 12, 11))
     t = build(archive)
     assert t.schema == MACRO_RELEASES.schema

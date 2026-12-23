@@ -34,6 +34,23 @@ surprise_methods = ["nowcast", "naive"]
 source_code = "alfred"
 provider_key = "CPILFESL"
 
+# Not seasonally adjusted: the longest CPI vintages (1949 on, the adjusted series starts in 1972).
+# The index base changed over time (1967=100 until 1988): compare values of one vintage only.
+[[series]]
+series_id = "us_cpi_nsa_index"
+title = "CPI, all items, NSA"
+area = "us"
+concept = "price"
+unit = "index 1982-1984=100"
+frequency = "M"
+seasonal_adjustment = "NSA"
+pit_tier = "A"
+release_id = "bls.cpi"
+headline_transform = "yoy"
+[[series.segment]]
+source_code = "alfred"
+provider_key = "CPIAUCNS"
+
 [[series]]
 series_id = "us_pce_price_index"
 title = "PCE price index, SA"
@@ -114,6 +131,23 @@ surprise_methods = ["naive"]
 source_code = "alfred"
 provider_key = "CES0500000003"
 
+# Production and nonsupervisory employees only: published since 1999 in ALFRED, against 2011 for
+# all employees (us_ahe_private). Another population, so another series.
+[[series]]
+series_id = "us_ahe_production"
+title = "Average hourly earnings, production and nonsupervisory employees, SA"
+area = "us"
+concept = "labour"
+unit = "dollars per hour"
+frequency = "M"
+seasonal_adjustment = "SA"
+pit_tier = "A"
+release_id = "bls.employment_situation"
+headline_transform = "mom_pct"
+[[series.segment]]
+source_code = "alfred"
+provider_key = "AHETPI"
+
 [[series]]
 series_id = "us_initial_claims"
 title = "Initial claims, SA"
@@ -184,6 +218,23 @@ surprise_methods = ["naive"]
 [[series.segment]]
 source_code = "alfred"
 provider_key = "RSAFS"
+
+# Discontinued in 2001 (SIC classification; us_retail_sales is NAICS): never spliced to it.
+# Its segment stays open: an end date would hide the series from any read as of a later day.
+[[series]]
+series_id = "us_retail_sales_sic"
+title = "Retail sales, SIC basis, SA (discontinued 2001)"
+area = "us"
+concept = "activity"
+unit = "millions of dollars"
+frequency = "M"
+seasonal_adjustment = "SA"
+pit_tier = "A"
+release_id = "census.retail_sales"
+headline_transform = "mom_pct"
+[[series.segment]]
+source_code = "alfred"
+provider_key = "RETAIL"
 
 [[series]]
 series_id = "us_empire_general"
