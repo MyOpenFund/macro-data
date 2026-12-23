@@ -24,11 +24,12 @@ Kinds:
   and fails at parse.
 
 ``parse`` on a release returns ``RAW_OBS_SCHEMA`` rows with ``vintage_day`` = release day (the
-document's own date, checked against the code) and ``vintage_label`` = release code. Values are
-read from the release's table and checked against the lead sentence and the reference period;
-any other layout raises ``ParseError``. In a table with several euro-area rows (EA18/EA19 in
-2015, "Euro area 19/20" in January 2023) the row of the composition in force in the reference
-period is taken (``ea_composition``), as Eurostat's moving-composition series do.
+document's own date, checked against the code; ``UNDATED_PDFS`` print none) and
+``vintage_label`` = release code. Values are read from the release's table and checked against
+the lead sentence and the reference period; any other layout raises ``ParseError``. In a table
+with several euro-area rows (EA18/EA19 in 2015, "Euro area 19/20" in January 2023) the row of
+the composition in force in the reference period is taken (``ea_composition``), as Eurostat's
+moving-composition series do.
 
 **Releases revised in place.** Eurostat overwrites a release it corrects (e.g. 2-30012015-BP,
 "This News Release has been revised following an inversion of the data ..."). The value first
@@ -91,6 +92,9 @@ FEED_PARAMS = {
     f"{_P}collection": "CAT_PREREL",
 }
 LUXEMBOURG = ZoneInfo("Europe/Luxembourg")
+# PDFs checked by hand to print no release date: dated by their release code (the feed's published
+# day agrees). Any other PDF whose date is not read is refused.
+UNDATED_PDFS = frozenset({"2-31032021-ap"})
 # The reference quarter is looked for in the lead only (notes further down name other quarters).
 LEAD_CHARS = 2000
 
@@ -172,7 +176,6 @@ _WEIGHTS_ONLY = re.compile(
     r"[^.]*\bweights?\b[^.]*\bcorrect\w*[^.]*\.|[^.]*\bcorrect\w*[^.]*\bweights?\b[^.]*\.",
     re.I,
 )
-_ANY_DAY = re.compile(rf"\b\d{{1,2}}\s+(?:{_MONTH_RX})\s+\d{{4}}\b", re.I)
 _DOC_DAY = re.compile(rf"^\d+/\d{{4}}\s*[-\u2013]\s*(\d{{1,2}})\s+({_MONTH_RX})\s+(\d{{4}})", re.I)
 _MON = r"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sept?|Oct|Nov|Dec)"
 _MONTH_LABEL = re.compile(rf"({_MON})\.?\s+(\d{{4}}|\d{{2}})\b")
@@ -396,17 +399,12 @@ def _number(token: str, what: str) -> float:
         raise ParseError(f"{what}: {token!r} is not a number") from exc
 
 
-def _doc_day(lines: list[str], code_day: date | None) -> date:
-    """The day printed at the top of the PDF. One PDF (2-31032021-ap) prints none: the day is then
-    the one in the release code, which every other release repeats."""
-    head = lines[:15]
-    for ln in head:
+def _doc_day(lines: list[str]) -> date:
+    for ln in lines[:15]:
         m = _DOC_DAY.match(ln)
         if m:
             month = _MONTHS.index(m.group(2).lower()) + 1
             return date(int(m.group(3)), month, int(m.group(1)))
-    if code_day is not None and not any(_ANY_DAY.search(ln) for ln in head):
-        return code_day
     raise ParseError("no release date line ('NN/YYYY - D Month YYYY') in the PDF text")
 
 
@@ -483,7 +481,7 @@ def _gdp(lines: list[str], flat: str, start: date, label: str) -> dict[str, floa
     rows: list[tuple[int | None, list[str]]] = []
     for i in range(anchor + 1, min(anchor + 40, len(lines))):
         ln = lines[i]
-        if rows and _EU_ROW.match(ln):
+        if _EU_ROW.match(ln):  # the end of the euro area rows, read or not
             break
         m = _EA_ROW.fullmatch(ln)
         if m:
@@ -559,7 +557,12 @@ def read_release(code: str, text: str, published: datetime | None = None) -> Rel
     code_day = _code_day(code)
     lines = _lines(text)
     flat = _flat(text)
-    day = published.astimezone(LUXEMBOURG).date() if published else _doc_day(lines, code_day)
+    if published:
+        day = published.astimezone(LUXEMBOURG).date()
+    elif code in UNDATED_PDFS and code_day is not None:
+        day = code_day
+    else:
+        day = _doc_day(lines)
     if code_day is not None and day != code_day:
         raise ParseError(f"{code}: document dated {day}, code says {code_day}")
     start, label, freq = reference_period(flat)

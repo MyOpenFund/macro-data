@@ -109,7 +109,7 @@ def test_parse_flash_hicp_pdf_2021_without_date_line():
         {"hicp_flash:headline": 1.3, "hicp_flash:core": 0.9},
     )
     with pytest.raises(ParseError, match="no release date line"):
-        read_release("4-310302021-ap", text("2-31032021-ap"))  # irregular code: no day either
+        read_release("2-31032022-ap", text("2-31032021-ap"))  # only the PDF checked by hand
 
 
 def test_parse_flash_hicp_pdf_2020_month_before_value():
@@ -382,6 +382,21 @@ def _swap(code, old, new):
         (
             "2-04062019-ap",
             lambda: _swap("2-04062019-ap", "in May 2019, down", "in June 2019, down"),
+        ),
+        ("2-29052020-ap", lambda: _swap("2-29052020-ap", "29 May 2020", "30 Ma y 2020")),
+        ("2-29052020-ap", lambda: _swap("2-29052020-ap", "86/2020  -  29 May 2020", "30/05/2020")),
+        # split header with a stray line
+        (
+            "2-04062019-ap",
+            lambda: _swap("2-04062019-ap", "\nAll-items HICP", "\nTotal\nAll-items HICP"),
+        ),
+        # euro area row unreadable: the row of a following table is not taken instead
+        (
+            "2-30042020-bp",
+            lambda: (
+                _swap("2-30042020-bp", "EA 0.1 0.3 0.1 -3.8 ", "EA 0.1 0.3 0.1 -3.8p ")
+                + "EA 0.2 0.2 0.3 -3.8 1.2 1.1 1.1 0.3\n"
+            ),
         ),
         # release date contradicts the code
         ("2-01022019-ap", lambda: _swap("2-01022019-ap", "1 February 2019", "2 February 2019")),
