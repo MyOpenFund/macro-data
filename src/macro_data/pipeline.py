@@ -232,7 +232,6 @@ def calendar_from_archive(
         try:
             res = build_releases(
                 archive,
-                catalog,
                 rules,
                 {code: CalendarAdapter(kind, contact="unused")},
                 source_code=code,
@@ -313,7 +312,6 @@ def build(
         try:
             out = build_releases(
                 archive,
-                catalog,
                 rules,
                 adapters,
                 source_code=source_code,

@@ -161,7 +161,8 @@ MACRO_OBSERVATIONS = _contract(
 MACRO_RELEASES = _contract(
     "macro_releases",
     "One release event. valid_date = reference period start. A scheduled release is known at "
-    "its capture time with released_at null; the row after the release carries released_at.",
+    "its capture time with released_at null; the row after the release carries released_at. The "
+    "series of a release are the macro_series rows with its release_id.",
     (
         _req("release_id"),
         _req("release_name"),
@@ -169,7 +170,6 @@ MACRO_RELEASES = _contract(
         _req("round", allowed=RELEASE_ROUNDS, doc="Release round within the reference period."),
         _opt("scheduled_at", _TS),
         _opt("released_at", _TS),
-        _opt("series_ids", doc="Comma list of series_id the release carries."),
     ),
     ("source_code", "release_id", "valid_date", "round", "rule_version"),
 )
