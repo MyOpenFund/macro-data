@@ -187,7 +187,11 @@ MACRO_SURPRISES = _contract(
         _req("actual", pa.float64()),
         _req("expected", pa.float64()),
         _req("surprise", pa.float64()),
-        _opt("surprise_std", pa.float64()),
+        _opt(
+            "surprise_std",
+            pa.float64(),
+            doc="surprise / scale of the past surprises (standard deviation; robust for naive v2).",
+        ),
         _req("method", allowed=SURPRISE_METHODS),
         _req("method_version", pa.int16()),
         _req("expectation_source"),

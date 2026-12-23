@@ -161,7 +161,8 @@ Every choice the method does not fix is a parameter with a documented default.
 | ECB RTD vintage time | end of the Economic Bulletin day, Berlin | `build.RTD_TZ` | vintages carry dates only |
 | RTDSM vintage day | last day of the vintage quarter's middle month, end of day New York | `adapters/philly.py` | later than the documented mid-month date |
 | SPF known_at | official News Release Date, end of day New York; rounds before 1990 Q2 left out | `adapters/philly.py` | spec §17 B2 |
-| surprise `naive` | AR(p), p ≤ 4 by BIC, 10-year window, vintage just before the release | `surprises.NAIVE_V1` | spec §9 |
+| surprise `naive` (version 2) | AR(p), p ≤ 4 by BIC, 10-year window, vintage just before the release; no row when the largest root is ≥ 1; an unpublished period drops only the rows it touches | `surprises.NAIVE_V2` (`NAIVE_V1`: the first parameterisation) | spec §9, D3d |
+| `naive` scale | 1.4826 × MAD of the surprises of the last 5 years, at least the last 24 | `NAIVE_V2` `scale`, `scale_years` | one month like April 2020 does not flatten the next ten years |
 | AR minimum observations | 3 target observations per parameter | `surprises.MIN_OBS_PER_PARAM` | no saturated fit on a short history |
 | `surprise_std` history | 24 past surprises | `compute_surprises(min_history=)` | spec §16 |
 | nowcast and survey sources | Cleveland Fed (CPI/PCE m/m), GDPNow (GDP), Philadelphia Fed SPF (GDP, quarterly) | `surprises.NOWCAST_FOR`, `SURVEY_FOR` | spec §9 |
