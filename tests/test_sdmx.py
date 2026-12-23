@@ -10,6 +10,7 @@ from macro_data.archive import FetchResult, RawArchive
 from macro_data.build import build_observations
 from macro_data.catalog import load_catalog
 from macro_data.http import RateLimitedClient
+from macro_data.read import _first_per_period
 from macro_data.timing import load_rules
 
 FIX = Path(__file__).parent / "fixtures" / "sdmx"
@@ -286,3 +287,10 @@ def test_rtd_vintage_of_several_new_months_gives_as_many_first_releases(tmp_path
     assert {r["period"] for r in rows if r["initial_backfill"]} == {"2015-01"}
     batch = {r["period"]: r["value"] for r in rows if r["known_at"] == june}
     assert batch == {"2015-02": 0.25, "2015-03": 0.3, "2015-04": 0.4, "2015-05": 0.5}
+    first = _first_per_period(rows)  # what ``read.first_release`` keeps of one source
+    assert {f"{d:%Y-%m}": (r["value"], r["known_at"]) for d, r in first.items()} == {
+        "2015-02": (0.2, utc(2015, 3, 11, 22, 59, 59)),
+        "2015-03": (0.3, june),
+        "2015-04": (0.4, june),
+        "2015-05": (0.5, june),
+    }

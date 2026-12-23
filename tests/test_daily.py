@@ -193,8 +193,9 @@ def _unemployment(day, series="ea_unemployment_rate"):
 
 def _daily_on(day, release, tmp=None):
     exemptions = load_catalog().entries
+    now = datetime(day.year, day.month, day.day, 12, tzinfo=UTC)
     return run_daily(
-        datetime(day.year, day.month, day.day, 12, tzinfo=UTC),
+        now,
         run_step=lambda s: [StepResult(s)],
         publish_store=lambda: StepResult("publish store"),
         surprises=lambda since: [StepResult("surprises")],
@@ -220,6 +221,19 @@ def test_exemption_ends_on_its_date():
     day = date(2028, 1, 1)
     r = _daily_on(day, _unemployment(day))
     assert r.status == "degraded" and r.exempted_releases == []
+
+
+def test_exemption_is_judged_on_the_day_of_the_release_not_of_the_run(tmp_path):
+    before = _daily_on(date(2027, 12, 29), _unemployment(date(2027, 12, 1)), tmp_path)
+    assert before.expected_releases == []  # anchors the next run
+    caught_up = _daily_on(date(2028, 1, 3), _unemployment(date(2027, 12, 30)), tmp_path)
+    assert caught_up.status == "ok" and len(caught_up.exempted_releases) == 1
+
+
+def test_exemption_day_is_utc():
+    # 00:30 on 1 January in Frankfurt is still 31 December in UTC, the day first prints use
+    release = dict(_unemployment(date(2028, 1, 1)), released_at=utc(2027, 12, 31, 23, 30))
+    assert len(_daily_on(date(2028, 1, 1), release).exempted_releases) == 1
 
 
 def test_exemption_covers_its_series_only():
