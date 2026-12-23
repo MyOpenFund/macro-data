@@ -205,6 +205,7 @@ def test_pull_capture_source_tier_c_then_b(tmp_path, monkeypatch):
     res = pull("ea_ip_index", transport=router())
     assert res.status != "error", [s.to_dict() for s in res.steps]
     assert res.table.num_rows == 0 and "capture_source_tier_c" in codes(res)
+    assert "tier_c_withheld" in codes(res)
     lax = pull("ea_ip_index", allow_tier_c=True, transport=router())
     assert lax.table.num_rows > 0 and {r["pit_tier"] for r in lax.table.to_pylist()} == {"C"}
     fetched = min(r["known_at"] for r in lax.table.to_pylist())
@@ -234,6 +235,7 @@ def test_pull_capture_source_tier_c_then_b(tmp_path, monkeypatch):
     tiers = {r["period"]: r["pit_tier"] for r in second.table.to_pylist()}
     assert "B" in tiers.values() and "C" in tiers.values()
     assert "capture_source_tier_c" not in codes(second)
+    assert "tier_c_withheld" not in codes(second)  # returned, so not withheld
 
 
 def test_pull_segment_skipped():

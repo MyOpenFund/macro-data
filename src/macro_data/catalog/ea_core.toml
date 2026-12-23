@@ -1,8 +1,10 @@
 # Euro-area core (spec §7, plan Task 12) and euro-area curves (Task 14).
-# History from the ECB Real-Time Database (tier A, Economic Bulletin vintages) until 2026-12-31;
-# Eurostat captures (tier B) from 2027-01-01, the first full year of the daily NAS job (move the
-# boundary if capture starts later). Euro area = EA21 since January 2026; "EA" (moving
-# composition) where the dataset offers it. A future enlargement adds a dated segment.
+# History from the ECB Real-Time Database (tier A, Economic Bulletin vintages) until 2027-12-31;
+# Eurostat captures (tier B) from 2028-01-01: the history captured before is tier C, which reads
+# refuse, so an earlier switch would empty these series. Move the boundary again if the captures
+# do not cover enough history by then. How they join the ECB vintages is not specified yet.
+# Euro area = EA21 since January 2026; "EA" (moving composition) where the dataset offers it. A
+# future enlargement adds a dated segment.
 
 [[series]]
 series_id = "ea_hicp_yoy"
@@ -19,11 +21,11 @@ surprise_methods = ["naive"]
 [[series.segment]]
 source_code = "ecb_rtd"
 provider_key = "M.S0.N.P_C_OV.A"
-vintage_to = 2026-12-31
+vintage_to = 2027-12-31
 [[series.segment]]
 source_code = "eurostat"
 provider_key = "prc_hicp_minr/M.RCH_A.TOTAL.EA"
-vintage_from = 2027-01-01
+vintage_from = 2028-01-01
 [[series.segment]]
 source_code = "eurostat_releases"
 provider_key = "hicp_flash:headline"
@@ -62,11 +64,11 @@ scale = "millions"
 [[series.segment]]
 source_code = "ecb_rtd"
 provider_key = "Q.S0.S.G_GDPM_TO_C.E"
-vintage_to = 2026-12-31
+vintage_to = 2027-12-31
 [[series.segment]]
 source_code = "eurostat"
 provider_key = "namq_10_gdp/Q.CLV20_MEUR.SCA.B1GQ.EA"
-vintage_from = 2027-01-01
+vintage_from = 2028-01-01
 
 [[series]]
 series_id = "ea_unemployment_rate"
@@ -82,11 +84,11 @@ surprise_methods = ["naive"]
 [[series.segment]]
 source_code = "ecb_rtd"
 provider_key = "M.S0.S.L_UNETO.F"
-vintage_to = 2026-12-31
+vintage_to = 2027-12-31
 [[series.segment]]
 source_code = "eurostat"
 provider_key = "une_rt_m/M.SA.TOTAL.PC_ACT.T.EA21"
-vintage_from = 2027-01-01
+vintage_from = 2028-01-01
 
 [[series]]
 series_id = "ea_ip_index"
@@ -132,11 +134,11 @@ surprise_methods = ["naive"]
 [[series.segment]]
 source_code = "ecb_rtd"
 provider_key = "M.S0.S.Y_ESIND.F"
-vintage_to = 2026-12-31
+vintage_to = 2027-12-31
 [[series.segment]]
 source_code = "eurostat"
 provider_key = "ei_bssi_m_r2/M.BS-ESI-I.SA.EA21"
-vintage_from = 2027-01-01
+vintage_from = 2028-01-01
 
 [[series]]
 series_id = "de_bund_yield_10y"

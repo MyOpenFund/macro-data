@@ -169,9 +169,11 @@ def test_tier_c_refused_by_default_and_labelled_with_flag(tmp_path):
     ]
     with make_store(tmp_path, "s", rows) as store:
         as_of = utc(2026, 11, 10)
-        assert values(read.series_asof(store, "us_gdp_real", as_of)) == [("2008Q4", 99.0)]
+        with pytest.warns(read.TierCWithheldWarning, match="1 period "):
+            assert values(read.series_asof(store, "us_gdp_real", as_of)) == [("2008Q4", 99.0)]
         early = utc(2020, 1, 1)
-        assert values(read.series_asof(store, "us_gdp_real", early)) == []
+        with pytest.warns(read.TierCWithheldWarning, match="1 period "):
+            assert values(read.series_asof(store, "us_gdp_real", early)) == []
         with pytest.warns(read.TierCWarning):
             t = read.series_asof(store, "us_gdp_real", early, allow_tier_c=True).to_pylist()
         assert [(r["period"], r["pit_tier"]) for r in t] == [("2008Q3", "C")]
@@ -333,9 +335,11 @@ def test_first_release_never_a_revision_of_captured_history(tmp_path):
         obs("GDPC1", Q4, 99.0, utc(2026, 12, 15, 10), tier="B"),
     ]
     with make_store(tmp_path, "s", rows) as store:
-        assert values(read.first_release(store, "us_gdp_real")) == [("2008Q4", 99.0)]
+        with pytest.warns(read.TierCWithheldWarning, match="1 period "):
+            assert values(read.first_release(store, "us_gdp_real")) == [("2008Q4", 99.0)]
         # the capture itself is neither a first print nor a vintage
-        assert values(read.first_release(store, "us_gdp_real", as_of=utc(2026, 12, 1))) == []
+        with pytest.warns(read.TierCWithheldWarning, match="1 period "):
+            assert values(read.first_release(store, "us_gdp_real", as_of=utc(2026, 12, 1))) == []
         m = read.vintage_matrix(store, "us_gdp_real", date(2026, 1, 1), date(2026, 12, 31))
         assert m.column_names == ["period", "2026-12-15"]
 
@@ -350,7 +354,8 @@ def test_first_release_capture_before_its_segment(tmp_path):
         obs("GDPC1", Q4, 98.5, utc(1997, 1, 20), tier="B"),
     ]
     with make_store(tmp_path, "s", rows, cat=TWO) as store:
-        got = read.first_release(store, "us_gdp_real").to_pylist()
+        with pytest.warns(read.TierCWithheldWarning, match="1 period "):
+            got = read.first_release(store, "us_gdp_real").to_pylist()
     # 2008Q3: a revision only. 2008Q4: the covering provider's own first vintage stays
     assert [(r["period"], r["value"], r["source_code"]) for r in got] == [
         ("2008Q4", 98.0, "philly_rtdsm")
@@ -376,3 +381,94 @@ def test_known_at_kind_effective():
     assert read.known_at_kind_effective("backfill_fetch") == "collected"
     with pytest.raises(ValueError):
         read.known_at_kind_effective("guess")
+
+
+# --- D3c: the euro-area switch date, and a warning when tier-C rows are withheld ----------------
+
+SWITCHED = ("ea_hicp_yoy", "ea_gdp_real", "ea_unemployment_rate", "ea_esi")
+
+
+def test_euro_area_switch_is_2028():
+    entries = load_catalog().entries
+    for sid in SWITCHED:
+        by_source = {s.source_code: s for s in entries[sid].segments}
+        assert by_source["ecb_rtd"].vintage_to == date(2027, 12, 31), sid
+        assert by_source["eurostat"].vintage_from == date(2028, 1, 1), sid
+
+
+def hicp(source, key, start, value, known, *, tier="A"):
+    row = obs(key, start, value, known, source=source, tier=tier)
+    period = f"{start:%Y-%m}"
+    return {**row, "series_id": "ea_hicp_yoy", "period": period, "frequency": "M"}
+
+
+def hicp_rows():
+    """Real shape of ea_hicp_yoy: ECB vintages, and the same months captured from Eurostat (tier
+    C), plus one month that only the capture has."""
+    rtd, estat = "M.S0.N.P_C_OV.A", "prc_hicp_minr/M.RCH_A.TOTAL.EA"
+    months = [date(2026, m, 1) for m in (8, 9, 10)]
+    vintages = [
+        hicp("ecb_rtd", rtd, d, 2.0 + i / 10, utc(2026, 11, 5, 22)) for i, d in enumerate(months)
+    ]
+    captured = [
+        hicp("eurostat", estat, d, 2.0 + i / 10, utc(2026, 12, 15), tier="C")
+        for i, d in enumerate([*months, date(2026, 11, 1)])
+    ]
+    return vintages + captured
+
+
+def test_hicp_history_survives_new_year_2027(tmp_path):
+    with make_store(tmp_path, "s", hicp_rows(), cat=load_catalog()) as store:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")  # ECB vintages serve the date: nothing is withheld
+            before = values(read.series_asof(store, "ea_hicp_yoy", utc(2026, 12, 31, 12)))
+            after = values(read.series_asof(store, "ea_hicp_yoy", utc(2027, 1, 2, 12)))
+    assert [p for p, _ in before] == ["2026-08", "2026-09", "2026-10"]
+    assert after == before
+
+
+def test_series_asof_warns_with_the_count_of_withheld_periods(tmp_path):
+    with make_store(tmp_path, "s", hicp_rows(), cat=load_catalog()) as store:
+        with pytest.warns(read.TierCWithheldWarning, match=r"ea_hicp_yoy: 4 periods"):
+            assert values(read.series_asof(store, "ea_hicp_yoy", utc(2028, 1, 2, 12))) == []
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            t = read.series_asof(store, "ea_hicp_yoy", utc(2028, 1, 2, 12), allow_tier_c=True)
+        assert t.num_rows == 4
+        assert [w.category for w in caught] == [read.TierCWarning]  # returned, not withheld
+
+
+def test_withheld_counts_only_periods_the_result_lacks(tmp_path):
+    rows = [
+        obs("GDPC1", Q3, 100.0, utc(2026, 11, 2), tier="C"),
+        obs("GDPC1", Q3, 101.0, utc(2026, 11, 20)),  # revised since: served, not withheld
+        obs("GDPC1", Q4, 99.0, utc(2026, 11, 2), tier="C"),
+        obs("GDPC1", date(2009, 1, 1), 98.0, utc(2026, 11, 2), tier="C"),
+        obs("GDPC1", date(2009, 1, 1), None, utc(2026, 11, 20), status="withdrawn"),
+    ]
+    with make_store(tmp_path, "s", rows) as store:
+        with pytest.warns(read.TierCWithheldWarning, match="1 period "):
+            t = read.series_asof(store, "us_gdp_real", utc(2026, 11, 25))
+        assert values(t) == [("2008Q3", 101.0)]
+        # captured after as_of: still said, but never for a period that had not started then
+        with pytest.warns(read.TierCWithheldWarning, match="2 periods"):
+            assert values(read.series_asof(store, "us_gdp_real", utc(2008, 12, 1))) == []
+
+
+def test_first_release_and_matrix_warn_when_withheld(tmp_path):
+    rows = [
+        obs("GDPC1", Q3, 100.0, utc(2026, 11, 2), tier="C"),
+        obs("GDPC1", Q3, 101.0, utc(2026, 11, 20)),
+        obs("GDPC1", Q4, 99.0, utc(2026, 11, 2), tier="C"),
+    ]
+    span = (date(2026, 1, 1), date(2026, 12, 31))
+    with make_store(tmp_path, "s", rows) as store:
+        with pytest.warns(read.TierCWithheldWarning, match="2 periods"):
+            assert values(read.first_release(store, "us_gdp_real")) == []
+        with pytest.warns(read.TierCWithheldWarning, match="1 period "):
+            m = read.vintage_matrix(store, "us_gdp_real", *span)
+        assert m.column("period").to_pylist() == ["2008Q3"]
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")  # nothing captured yet at that date
+            read.first_release(store, "us_gdp_real", as_of=utc(2026, 11, 1))
+            read.vintage_matrix(store, "us_gdp_real", *span, as_of=utc(2026, 11, 1))

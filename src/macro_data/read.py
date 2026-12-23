@@ -25,7 +25,8 @@ surprise whose ``known_at`` is after ``as_of``. Macro rules on top of it:
   excludes ``initial_backfill`` rows (history carried by a series' first ALFRED vintage).
 - **Tiers.** Tier-C rows are excluded unless ``allow_tier_c=True``; then, for periods with no row
   known at ``as_of``, the earliest captured value is returned, labelled ``C``, with a
-  ``TierCWarning``. Never for confirmatory backtests.
+  ``TierCWarning``. Never for confirmatory backtests. A result that lacks periods held only as
+  tier C says how many with a ``TierCWithheldWarning``.
 - **Withdrawn values.** A period whose latest version at ``as_of`` is withdrawn is absent from
   ``series_asof``.
 """
@@ -48,6 +49,7 @@ __all__ = [
     "RuleVersionNotPublished",
     "SegmentDivergence",
     "TierCWarning",
+    "TierCWithheldWarning",
     "catalog",
     "first_release",
     "known_at_kind_effective",
@@ -87,6 +89,10 @@ class RuleVersionNotPublished(UserWarning):
 
 class TierCWarning(UserWarning):
     """The result holds tier-C values: latest-only history, not point-in-time."""
+
+
+class TierCWithheldWarning(UserWarning):
+    """The result lacks periods the store holds only as tier C (latest-only history)."""
 
 
 def known_at_kind_effective(basis: str) -> str:
@@ -182,6 +188,35 @@ def _latest(rows: list[dict]) -> dict[date, dict]:
     return out
 
 
+def _warn_withheld(series_id: str, periods: set[date], why: str) -> None:
+    """Say how many periods a read left out because only tier-C rows hold them."""
+    if periods:
+        n = len(periods)
+        warnings.warn(
+            f"{series_id}: {n} period{'s' if n > 1 else ''} withheld, {why}",
+            TierCWithheldWarning,
+            stacklevel=3,
+        )
+
+
+def _tier_c_periods(store, seg: dict, until: date) -> set[date]:
+    """Periods started by ``until`` that a provider series holds as tier C, whenever captured (a
+    capture is made after the history it carries); only dates are read, never a value."""
+    t = store.read_asof(
+        MACRO_OBSERVATIONS.table_name,
+        datetime.now(UTC),
+        filters={
+            "source_code": seg["source_code"],
+            "provider_key": seg["provider_key"],
+            "rule_version": seg["rule_version"],
+            "pit_tier": "C",
+        },
+        columns=["valid_date"],
+        vintages=True,
+    )
+    return {d for d in t["valid_date"].to_pylist() if d <= until}
+
+
 def _table(rows: list[dict]) -> pa.Table:
     rows = sorted(rows, key=lambda r: r["valid_date"])
     return pa.Table.from_pylist(
@@ -264,6 +299,14 @@ def series_asof(
                 stacklevel=2,
             )
             rows += extra
+    else:
+        held = _tier_c_periods(store, seg, _local_day(seg["source_code"], as_of))
+        _warn_withheld(
+            series_id,
+            held - set(latest),
+            f"held only as tier C (latest-only history) by {seg['source_code']}:"
+            f"{seg['provider_key']}; allow_tier_c=True returns them, not point-in-time",
+        )
     return _table(rows)
 
 
@@ -313,7 +356,20 @@ def first_release(store, series_id: str, *, as_of: datetime | None = None) -> pa
 
     The entry's first-release source wins where it has the period, unless the revision source
     printed it earlier; a period first seen as ``initial_backfill`` or in a tier-C capture has no
-    first release from that source."""
+    first release from that source (``TierCWithheldWarning`` counts the latter)."""
+    first, captured = _first_releases(store, series_id, as_of)
+    _warn_withheld(
+        series_id,
+        captured - set(first),
+        "first seen in a tier-C capture (latest-only history): their first release is unknown",
+    )
+    return _table(list(first.values()))
+
+
+def _first_releases(
+    store, series_id: str, as_of: datetime | None = None
+) -> tuple[dict[date, dict], set[date]]:
+    """(first release per period, periods with a tier-C capture), known at as_of."""
     as_of = _aware(as_of, "as_of")
     revision, first_source = _by_segment(store, series_id, as_of, captures=True)
     first = _first_per_period(revision)
@@ -321,7 +377,8 @@ def first_release(store, series_id: str, *, as_of: datetime | None = None) -> pa
         # the first-release source wins unless the revision source printed the period earlier
         if d not in first or r["known_at"] <= first[d]["known_at"]:
             first[d] = r
-    return _table(list(first.values()))
+    captured = {r["valid_date"] for r in [*revision, *first_source] if r["pit_tier"] == "C"}
+    return first, captured
 
 
 def vintage_matrix(
@@ -331,7 +388,13 @@ def vintage_matrix(
     (ISO date, provider zone), holding each period's value as known after that day's last
     change. A null cell: not published (or withdrawn) in that vintage."""
     as_of = _aware(as_of, "as_of")
-    rows, _ = _by_segment(store, series_id, as_of)
+    everything, _ = _by_segment(store, series_id, as_of, captures=True)
+    rows = [r for r in everything if r["pit_tier"] != "C"]
+    _warn_withheld(
+        series_id,
+        {r["valid_date"] for r in everything} - {r["valid_date"] for r in rows},
+        "held only as tier C (latest-only history): no vintage of them is known",
+    )
     stamps: dict[date, datetime] = {}
     for r in rows:
         d = _day(r)

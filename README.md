@@ -153,7 +153,7 @@ Every choice the method does not fix is a parameter with a documented default.
 | ALFRED end-of-day zone | `America/Chicago` | `timing.PROVIDER_TZ` | St. Louis dates |
 | FRED-MD vintage time | end of the vintage month, 23:59:59 New York | `build.FREDMD_TZ` | files carry a month only |
 | segment divergence | median relative difference 0.005 | `series_asof(divergence_tolerance=)` | units or scale mismatch |
-| tier-C use in reads | refused | `allow_tier_c=True` | spec §6.2 |
+| tier-C use in reads | refused, `TierCWithheldWarning` counts the periods left out | `allow_tier_c=True` | spec §6.2 |
 | rule version | 1 | `macro_data.RULE_VERSION` | bumped when a rule changes a `known_at` |
 | curve publication | Treasury d 18:00 NY; H.15 d+1 16:30 NY; ECB d+1 TARGET 12:00 Berlin; Bundesbank d+1 13:00 Berlin | `calendar/rules.toml` | spec §17 B1, fact check 2026-12-20 |
 | curve `observed_at` | 15:30 New York (Treasury) | `adapters/treasury.py` `OBSERVED_TIME` | Treasury methodology |
@@ -169,7 +169,7 @@ Every choice the method does not fix is a parameter with a documented default.
 | dump before publishing | `MACRO_DATA_BACKUP_DIR` | `publish --write` | the store's convention |
 | curve capture lag | 7 days | `build_observations(max_capture_lag_days=)` | a point first seen later than this after publication was not observed then: tier C |
 | calendar dating | schedules captured before the event only | `build.calendar_times` | a later capture never re-dates built rows |
-| RTD → Eurostat boundary | RTD vintages to 2026-12-31, Eurostat captures from 2027-01-01 | `catalog/ea_core.toml` | first full year of the daily job |
+| RTD → Eurostat boundary | RTD vintages to 2027-12-31, Eurostat captures from 2028-01-01 | `catalog/ea_core.toml` | captured history is tier C, refused by reads: an earlier switch would empty the series |
 | daily release check | first-print rounds only (single, advance, preliminary flash, HICP flash), since the last `--write` run that read the releases, at most 7 days back | `daily.FIRST_PRINT_ROUNDS`, `run_daily(max_catch_up_days=)` | a revision round brings no first print; a skipped day is caught up |
 | daily degrading findings | only those absent from the `--write` runs of the last 7 days whose outcome reached ntfy (or needed not) | `daily.verdict`, `daily._history` | the build re-reads the whole archive every day |
 | weights-only corrigendum | a weights statement within 300 characters of the correction notice | `adapters/eurostat_releases.py` `NOTICE_WINDOW` | Marc's rule 2026-12-20: explicit text and no `rr` on a rate |

@@ -214,6 +214,7 @@ VIEWS = ("asof", "first_release", "vintages")
 _FETCH_KIND = {"alfred": "observations", "ecb_rtd": "history"}  # capture sources: "data"
 _READ_WARNINGS = {
     "TierCWarning": "tier_c",
+    "TierCWithheldWarning": "tier_c_withheld",
     "SegmentDivergence": "segment_divergence",
     "RuleVersionNotPublished": "rule_version_not_published",
 }
