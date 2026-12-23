@@ -4,6 +4,16 @@
 # Add a case only with its evidence. A correction never makes a value known earlier.
 
 [[correction]]
+id = "ecb-hicp-yoy-2003-07-30"
+source_code = "ecb_rtd"
+series_ids = ["ea_hicp_yoy"]
+vintage_day = 2003-07-30
+known_at = 2003-07-31T23:59:59+02:00
+certainty = "proven"
+reason = "The ECB vintage already holds inflation of July 2003, published by Eurostat the next day."
+evidence_url = "https://ec.europa.eu/commission/presscorner/api/documents?reference=STAT/03/87&language=en"
+
+[[correction]]
 id = "ecb-hicp-yoy-2006-08-30"
 source_code = "ecb_rtd"
 series_ids = ["ea_hicp_yoy"]
@@ -64,6 +74,16 @@ reason = "The ECB vintage already holds the HICP figures Eurostat published the 
 evidence_url = "https://ec.europa.eu/eurostat/product?code=2-30042026-ap"
 
 [[correction]]
+id = "ecb-unemployment-rate-2004-06-30"
+source_code = "ecb_rtd"
+series_ids = ["ea_unemployment_rate"]
+vintage_day = 2004-06-30
+known_at = 2004-07-01T23:59:59+02:00
+certainty = "proven"
+reason = "The ECB vintage already holds unemployment of May 2004, published by Eurostat the next day."
+evidence_url = "https://ec.europa.eu/commission/presscorner/api/documents?reference=STAT/04/84&language=en"
+
+[[correction]]
 id = "ecb-unemployment-rate-2005-11-30"
 source_code = "ecb_rtd"
 series_ids = ["ea_unemployment_rate"]
@@ -112,6 +132,26 @@ known_at = 2026-04-30T11:00:00+02:00
 certainty = "precaution"
 reason = "Eurostat published unemployment the next morning; the values cannot tell whether the ECB vintage already held them."
 evidence_url = "https://ec.europa.eu/eurostat/product?code=3-30042026-cp"
+
+[[correction]]
+id = "ecb-gdp-real-2003-03-05"
+source_code = "ecb_rtd"
+series_ids = ["ea_gdp_real"]
+vintage_day = 2003-03-05
+known_at = 2003-03-06T23:59:59+01:00
+certainty = "proven"
+reason = "The ECB vintage already holds the level of GDP for the fourth quarter of 2002, published by Eurostat the next day."
+evidence_url = "https://ec.europa.eu/commission/presscorner/api/documents?reference=STAT/03/28&language=en"
+
+[[correction]]
+id = "ecb-gdp-real-2003-06-04"
+source_code = "ecb_rtd"
+series_ids = ["ea_gdp_real"]
+vintage_day = 2003-06-04
+known_at = 2003-06-05T23:59:59+02:00
+certainty = "proven"
+reason = "The ECB vintage already holds the level of GDP for the first quarter of 2003, published by Eurostat the next day."
+evidence_url = "https://ec.europa.eu/commission/presscorner/api/documents?reference=STAT/03/64&language=en"
 
 [[correction]]
 id = "ecb-gdp-real-2008-12-03"

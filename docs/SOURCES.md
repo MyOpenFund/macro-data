@@ -16,7 +16,7 @@ carry a third-party copyright (the word "Copyright" in the series notes) are mar
 | `ecb_rtd` | ECB Real-Time Database | as `ecb` | as `ecb` | yes | none | polite limiter |
 | `ecb_spf` | ECB Survey of Professional Forecasters | as `ecb` | as `ecb` | yes | none | polite limiter |
 | `eurostat` | Eurostat dissemination API (SDMX) | [copyright](https://ec.europa.eu/eurostat/about-us/policies/copyright) | CC BY 4.0 | yes | none | polite limiter |
-| `eurostat_releases` | Eurostat euro indicators news releases | as `eurostat` | CC BY 4.0 | yes | none | polite limiter |
+| `eurostat_releases` | Eurostat euro indicators news releases (news feed, release documents, and the Commission's press corner for 2001-2004) | as `eurostat` | CC BY 4.0 | yes | none | polite limiter |
 | `eurostat_calendar` | Eurostat release calendar | as `eurostat` | CC BY 4.0 | yes | none | one file |
 | `bundesbank` | Deutsche Bundesbank SDMX web service | [page](https://www.bundesbank.de/en/statistics/time-series-databases) | reuse with the source cited (to verify) | — | none | polite limiter |
 | `treasury` | US Treasury interest rate statistics | [page](https://home.treasury.gov/policy-issues/financing-the-government/interest-rate-statistics) | public domain | yes | none | one file per year |

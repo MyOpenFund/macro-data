@@ -183,10 +183,6 @@ def test_release_check_exemption(tmp_path):
             load(bad)
 
 
-def test_only_euro_unemployment_is_exempt_and_until_its_switch():
-    cat = load_catalog()
-    exempt = {s: e for s, e in cat.entries.items() if e.release_check_exemption}
-    assert set(exempt) == {"ea_unemployment_rate"}
-    e = exempt["ea_unemployment_rate"]
-    switch = next(s.vintage_from for s in e.segments if s.source_code == "eurostat")
-    assert e.release_check_exemption.until == switch == date(2028, 1, 1)
+def test_no_packaged_series_is_exempt():
+    # euro-area unemployment was, until its first values came from the release itself
+    assert not [s for s, e in load_catalog().entries.items() if e.release_check_exemption]

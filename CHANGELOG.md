@@ -2,7 +2,13 @@
 
 ## Unreleased
 
-- **Corrected dates, visible to users.** 38 entries of `calendar/date_corrections.toml` give the
+- **Euro-area first published values since 2001**, read in the opening sentence of each Eurostat
+  release: `ea_unemployment_rate`, `ea_hicp_yoy`, `ea_gdp_qoq`, and two new series, `ea_ip_mom`
+  (industrial production) and `ea_retail_mom` (retail trade), change on the previous month.
+  Unemployment is now known the morning of its release instead of up to a month later, so it no
+  longer needs an exemption from the daily check. 2001-2004 comes from the Commission's press
+  corner (176 releases listed in the package). An unknown wording is refused, never guessed.
+- **Corrected dates, visible to users.** 42 entries of `calendar/date_corrections.toml` give the
   right time to vintages their provider dated before publication (ECB vintages of the eve of a
   Eurostat release or filed under the wrong month, US PCE prices published at 10:00, H.15 yields of
   1 and 2 April 2015). Each row says so (`known_at_basis = corrected`, `known_at_provider`,

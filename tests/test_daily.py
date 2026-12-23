@@ -4,7 +4,7 @@ from datetime import UTC, date, datetime, timedelta
 import httpx
 
 from macro_data.build import Finding
-from macro_data.catalog import load_catalog
+from macro_data.catalog import ReleaseCheckExemption
 from macro_data.daily import expected_releases, missing_releases, notify, run_daily
 from macro_data.pipeline import StepResult
 
@@ -191,8 +191,12 @@ def _unemployment(day, series="ea_unemployment_rate"):
     }
 
 
+EXEMPT = {
+    "ea_unemployment_rate": ReleaseCheckExemption(date(2028, 1, 1), "until 2028-01-01, late source")
+}
+
+
 def _daily_on(day, release, tmp=None):
-    exemptions = load_catalog().entries
     now = datetime(day.year, day.month, day.day, 12, tzinfo=UTC)
     return run_daily(
         now,
@@ -201,7 +205,7 @@ def _daily_on(day, release, tmp=None):
         surprises=lambda since: [StepResult("surprises")],
         releases=lambda: [release],
         first_print_days=lambda sid: set(),
-        exemption=lambda sid: exemptions[sid].release_check_exemption,
+        exemption=EXEMPT.get,
         sources=(),
         reports_dir=tmp,
         ntfy_url="",

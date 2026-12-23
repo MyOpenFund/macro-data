@@ -11,12 +11,20 @@ news release. This adapter reads, from 2015 on:
   each release is a vintage (``vintage_label`` = release code), the earliest one is the first
   release.
 
+From the lead of every release (``eurostat_leads``), as far back as 2001: ``unemployment:rate``,
+``industrial_production:mom`` and ``retail_trade:mom`` (first published changes on the previous
+month), and, before 2015, ``hicp_flash:headline`` and ``gdp_flash:qoq`` (then also the first
+estimates that preceded the flash). The feed keeps that lead since 2005; older releases come from
+the Commission's press corner, listed in ``eurostat_press.txt``.
+
 Kinds:
 
 - ``index``: one page of the euro-indicators Atom feed (key = page number). ``parse`` returns
   ``INDEX_SCHEMA``: release code, title, ``published`` (the official release time, 11:00
   Luxembourg time from 2015 on) and a ``release_type`` guessed from the title and summary
-  (``classify``) to choose the releases to fetch.
+  (``classify``) to choose the releases to fetch; a lead that cannot be read gives its topic, so
+  that the whole release is fetched. ``observations`` returns the values of the leads.
+- ``press`` (key = reference, e.g. ``STAT/03/24``): one release of 2001-2004.
 - ``release`` (key = release code, e.g. ``2-01122026-ap``): fetches the landing page. From March
   2024 the release is the HTML page itself: one ``release_page`` result. Before, the page only
   links the PDF: the English PDF is fetched and archived as one ``release_pdf`` result (the
@@ -45,18 +53,21 @@ from __future__ import annotations
 
 import html
 import io
+import json
 import re
 import xml.etree.ElementTree as ET
 from collections.abc import Iterator
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, time, timedelta
 from html.parser import HTMLParser
+from importlib import resources
 from urllib.parse import urljoin
 from zoneinfo import ZoneInfo
 
 import pyarrow as pa
 
 from macro_data.adapters.base import RAW_OBS_SCHEMA, FetchRequest, ParseError
+from macro_data.adapters.eurostat_leads import read_lead, topic_of
 from macro_data.archive import FetchResult
 from macro_data.http import RateLimitedClient, client
 
@@ -68,6 +79,7 @@ __all__ = [
     "classify",
     "ea_composition",
     "pdf_text",
+    "press_codes",
     "read_release",
     "reference_period",
 ]
@@ -81,6 +93,8 @@ FEED_URL = f"{SITE}/eurostat/news/euro-indicators"
 PRODUCT_URL = f"{SITE}/eurostat/product"
 _PORTLET = "estatsearchportlet_WAR_estatsearchportlet_INSTANCE_OaTpFrwlabNK"
 _P = f"_{_PORTLET}_"
+PRESS_URL = f"{SITE}/commission/presscorner/api/documents"
+PRESS_RATE_PER_MIN = 60
 FEED_PARAMS = {
     "p_p_id": _PORTLET,
     "p_p_lifecycle": "2",
@@ -95,6 +109,20 @@ LUXEMBOURG = ZoneInfo("Europe/Luxembourg")
 # PDFs checked by hand to print no release date: dated by their release code (the feed's published
 # day agrees). Any other PDF whose date is not read is refused.
 UNDATED_PDFS = frozenset({"2-31032021-ap"})
+# Series read in the lead of a release, and the releases read there: from 2015 the tables of the
+# HICP and GDP flashes are read instead (they also give the core rate).
+LEAD_KEYS = {
+    "unemployment": ("unemployment:rate", "M"),
+    "industrial_production": ("industrial_production:mom", "M"),
+    "retail_trade": ("retail_trade:mom", "M"),
+    "hicp_flash": ("hicp_flash:headline", "M"),
+    "gdp": ("gdp_flash:qoq", "Q"),
+}
+LEADS_FROM = date(2005, 1, 1)  # the feed keeps no text before
+TABLES_FROM = date(2015, 1, 1)
+TABLE_TOPICS = frozenset({"hicp_flash", "gdp"})
+RELEASE_TIME = time(11, 0)  # Luxembourg
+_CORRIGENDUM = re.compile(r"\bcorrigendum\b|\berratum\b", re.I)
 # The reference quarter is looked for in the lead only (notes further down name other quarters).
 LEAD_CHARS = 2000
 
@@ -104,7 +132,8 @@ INDEX_SCHEMA = pa.schema(
         pa.field("release_code", pa.string(), nullable=False),
         pa.field("title", pa.string()),
         pa.field("published", pa.timestamp("us", tz="UTC"), nullable=False),
-        # hicp_flash | gdp_preliminary_flash | gdp_flash | null (not read by this adapter)
+        # hicp_flash | gdp_preliminary_flash | gdp_flash | the topic of a lead that cannot be
+        # read | null (nothing to fetch)
         pa.field("release_type", pa.string()),
     ]
 )
@@ -121,6 +150,7 @@ RELEASE_FLAGS_SCHEMA = pa.schema(
 
 _CODE = re.compile(r"^(\d{1,2})-(\d{2})(\d{2})(\d{4})-([a-z]{2})$")
 # A few feed codes are irregular (``4-020102015-ap``, ``2-04122008-ap_0``): kept, not dated.
+_PRESS_CODE = re.compile(r"^STAT/\d{2}/\d{1,3}$")
 _SAFE_CODE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z_-]*$")
 _MONTHS = [
     "january",
@@ -214,6 +244,41 @@ _EA = [
 
 def _flat(text: str) -> str:
     return " ".join(text.split())
+
+
+def press_codes() -> tuple[str, ...]:
+    """References of the 2001-2004 releases to fetch from the press corner."""
+    raw = (resources.files("macro_data") / "adapters" / "eurostat_press.txt").read_text()
+    return tuple(ln for ln in raw.split("\n") if ln and not ln.startswith("#"))
+
+
+def _lead_row(topic: str, start: date, value: float, day: date, code: str) -> dict:
+    key, freq = LEAD_KEYS[topic]
+    label = (
+        f"{start.year}-{start.month:02d}" if freq == "M" else f"{start.year}Q{start.month // 3 + 1}"
+    )
+    return {
+        "source_code": SOURCE,
+        "provider_key": key,
+        "period_start": start,
+        "period": label,
+        "frequency": freq,
+        "value": value,
+        "status": "ok",
+        "vintage_day": day,
+        "vintage_end": None,
+        "vintage_label": code,
+        "curve_id": None,
+        "tenor_months": None,
+        "observed_at": None,
+    }
+
+
+def _feed_day(published: datetime) -> date:
+    """Day a feed entry counts from: the next one when it appeared after the release time (a
+    release put back online later that day), so it is never dated before."""
+    at = published.astimezone(LUXEMBOURG)
+    return at.date() + timedelta(days=at.time() > RELEASE_TIME)
 
 
 def _code_day(code: str) -> date | None:
@@ -552,6 +617,18 @@ class Release:
     revision_kind: str | None = None
 
 
+def _document_lead(flat: str, day: date) -> tuple[str, date, float] | None:
+    """Topic, period and value of a whole release on unemployment, industrial production or
+    retail trade; None for any other (HICP and GDP are read from their tables)."""
+    flat = flat.split(" Overview ", 1)[-1]  # after the headlines of a web page
+    for topic in ("unemployment", "industrial_production", "retail_trade"):
+        try:
+            return (topic, *read_lead(topic, flat, day))
+        except ParseError:
+            continue
+    return None
+
+
 def read_release(code: str, text: str, published: datetime | None = None) -> Release:
     """Values of one release from its text (PDF text, or HTML text with ``published``)."""
     code_day = _code_day(code)
@@ -565,6 +642,19 @@ def read_release(code: str, text: str, published: datetime | None = None) -> Rel
         day = _doc_day(lines)
     if code_day is not None and day != code_day:
         raise ParseError(f"{code}: document dated {day}, code says {code_day}")
+    if (lead := _document_lead(flat, day)) is not None:
+        topic, start, value = lead
+        row = _lead_row(topic, start, value, day, code)
+        notice = _REVISION.search(flat)
+        return Release(
+            code=code,
+            release_type=topic,
+            release_day=day,
+            period=row["period"],
+            rows=[] if notice else [row],
+            revision_notice=notice.group(0).strip()[:500] if notice else None,
+            revision_kind="revised_in_place" if notice else None,
+        )
     start, label, freq = reference_period(flat)
     if _HICP_SENTENCE.search(flat) and re.search(r"flash\s+estimate", flat, re.I):
         rtype = "hicp_flash"
@@ -646,6 +736,7 @@ class EurostatReleasesAdapter:
         self._client = client
         self._rate_per_min = rate_per_min
         self.page_size = page_size
+        self._press: RateLimitedClient | None = None
 
     def _http(self) -> RateLimitedClient:
         if self._client is None:
@@ -661,6 +752,12 @@ class EurostatReleasesAdapter:
                     raise ValueError(f"Eurostat release keys are release codes, got {code!r}")
             for code in request.keys:
                 yield self._fetch_release(code)
+        elif request.kind == "press":
+            for ref in request.keys:
+                if not _PRESS_CODE.match(ref):
+                    raise ValueError(f"press keys are references like STAT/03/24, got {ref!r}")
+            for ref in request.keys:
+                yield self._fetch_press(ref)
         else:
             raise ValueError(f"unknown eurostat_releases kind {request.kind!r}")
 
@@ -717,6 +814,21 @@ class EurostatReleasesAdapter:
             request={"url": page_url},
         )
 
+    def _fetch_press(self, ref: str) -> FetchResult:
+        if self._press is None:
+            self._press = self._client or client(SOURCE, rate_per_min=PRESS_RATE_PER_MIN)
+        resp = self._press.get(PRESS_URL, params={"reference": ref, "language": "en"})
+        return FetchResult(
+            source_code=SOURCE,
+            request_key=ref,
+            kind="press",
+            payload=resp.content,
+            content_type=resp.headers.get("content-type", "application/json"),
+            fetched_at=datetime.now(UTC),
+            status="ok" if resp.content else "empty",
+            request={"url": PRESS_URL, "reference": ref},
+        )
+
     def read(self, result: FetchResult) -> Release:
         """The parsed release behind a ``release_page`` or ``release_pdf`` result."""
         if result.kind == "release_page":
@@ -729,14 +841,33 @@ class EurostatReleasesAdapter:
     def parse(self, result: FetchResult) -> pa.Table:
         if result.kind == "index":
             return _parse_index(result)
-        release = self.read(result)
-        return pa.Table.from_pylist(release.rows, schema=RAW_OBS_SCHEMA)
+        rows = _press_rows(result) if result.kind == "press" else self.read(result).rows
+        return pa.Table.from_pylist(rows, schema=RAW_OBS_SCHEMA)
+
+    def observations(self, result: FetchResult) -> pa.Table:
+        """``RAW_OBS_SCHEMA`` rows of any result: for a feed page, those of its leads."""
+        if result.kind != "index":
+            return self.parse(result)
+        rows = [e["row"] for e in _feed_leads(result) if e["row"] is not None]
+        return pa.Table.from_pylist(rows, schema=RAW_OBS_SCHEMA)
 
     def parse_flags(self, result: FetchResult) -> pa.Table:
         """Corrections stated in a release: ``revised_in_place`` (values not emitted by
         ``parse``) or ``corrected_weights_only`` (values kept)."""
         rows = []
-        if result.kind != "index":
+        if result.kind == "index":
+            rows = [
+                {
+                    "source_code": SOURCE,
+                    "release_code": e["code"],
+                    "release_day": e["day"],
+                    "flag": "revised_in_place",
+                    "detail": e["corrigendum"],
+                }
+                for e in _feed_leads(result)
+                if e["corrigendum"]
+            ]
+        elif result.kind != "press":
             release = self.read(result)
             if release.revision_notice:
                 rows.append(
@@ -754,7 +885,51 @@ class EurostatReleasesAdapter:
 _ATOM = {"a": "http://www.w3.org/2005/Atom"}
 
 
-def _parse_index(result: FetchResult) -> pa.Table:
+def _press_rows(result: FetchResult) -> list[dict]:
+    """The value stated by one release of the press corner (JSON: title, HTML text, date)."""
+    ref = result.request_key
+    try:
+        doc = json.loads(result.payload)
+        text = doc["docuLanguageResource"]
+        title, body = text["title"], text["htmlContent"]
+        day = date.fromisoformat(doc["eventDate"])
+    except (ValueError, KeyError, TypeError) as exc:
+        raise ParseError(f"{ref}: not a press corner document") from exc
+    if doc.get("refCd") != ref:
+        raise ParseError(f"{ref}: the press corner answered with {doc.get('refCd')!r}")
+    title, body = (html.unescape(re.sub(r"<[^>]+>", " ", t or "")) for t in (title, body))
+    topic = topic_of(title, body)
+    if topic is None:
+        raise ParseError(f"{ref}: not a release this adapter reads: {title[:80]!r}")
+    return [_lead_row(topic, *read_lead(topic, body, day), day, ref)]
+
+
+def _feed_leads(result: FetchResult) -> list[dict]:
+    """Per feed entry read through its lead: ``code``, ``day``, ``topic`` and either its ``row``,
+    a ``corrigendum`` (corrected in place: the first value is lost) or neither (unreadable)."""
+    out = []
+    for e in _feed_entries(result):
+        day = _feed_day(e["published"])
+        if day < LEADS_FROM:
+            continue
+        topic = topic_of(e["title"], e["summary"])
+        if topic is None or (topic in TABLE_TOPICS and day >= TABLES_FROM):
+            continue
+        row = corrigendum = None
+        if _CORRIGENDUM.search(e["summary"] or ""):
+            corrigendum = _flat(e["summary"])[:500]
+        else:
+            try:
+                row = _lead_row(topic, *read_lead(topic, e["summary"], day), day, e["code"])
+            except ParseError:
+                pass
+        out.append(
+            {"code": e["code"], "day": day, "topic": topic, "row": row, "corrigendum": corrigendum}
+        )
+    return out
+
+
+def _feed_entries(result: FetchResult) -> list[dict]:
     try:
         root = ET.fromstring(result.payload)
     except ET.ParseError as exc:
@@ -776,15 +951,32 @@ def _parse_index(result: FetchResult) -> pa.Table:
         if at.tzinfo is None:
             raise ParseError(f"{result.request_key}: published without zone {published!r}")
         at = at.astimezone(UTC)
-        title = entry.findtext("a:title", default="", namespaces=_ATOM)
-        summary = entry.findtext("a:summary", default="", namespaces=_ATOM)
         rows.append(
             {
-                "source_code": SOURCE,
-                "release_code": m.group(1),
-                "title": title,
+                "code": m.group(1),
+                "title": entry.findtext("a:title", default="", namespaces=_ATOM),
+                "summary": entry.findtext("a:summary", default="", namespaces=_ATOM),
                 "published": at,
-                "release_type": classify(title, summary, at.astimezone(LUXEMBOURG).date()),
             }
         )
+    return rows
+
+
+def _parse_index(result: FetchResult) -> pa.Table:
+    unread = {
+        e["code"]: e["topic"]
+        for e in _feed_leads(result)
+        if e["row"] is None and not e["corrigendum"] and e["topic"] not in TABLE_TOPICS
+    }
+    rows = [
+        {
+            "source_code": SOURCE,
+            "release_code": e["code"],
+            "title": e["title"],
+            "published": e["published"],
+            "release_type": unread.get(e["code"])
+            or classify(e["title"], e["summary"], e["published"].astimezone(LUXEMBOURG).date()),
+        }
+        for e in _feed_entries(result)
+    ]
     return pa.Table.from_pylist(rows, schema=INDEX_SCHEMA)

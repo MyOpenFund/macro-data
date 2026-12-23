@@ -74,7 +74,7 @@ VINTAGE_KINDS = {
     "ecb_rtd": ("history",),
     "philly_rtdsm": ("rtdsm",),
     "philly_spf": ("spf",),
-    "eurostat_releases": ("release_page", "release_pdf"),
+    "eurostat_releases": ("press", "index", "release_page", "release_pdf"),
     "cleveland_nowcast": ("month", "quarter", "year"),
     "atlanta_gdpnow": ("workbook",),
 }
@@ -209,7 +209,9 @@ def _complete(pages: list[FetchResult]) -> bool:
     if set(by_window) != set(range(windows)):
         return False
     for ps in by_window.values():
-        expected = int(ps[0].request.get("pages", "1"))
+        if "pages" not in ps[0].request:  # one answer; its "page" may be a feed page number
+            continue
+        expected = int(ps[0].request["pages"])
         if {int(p.request.get("page", "0")) for p in ps} != set(range(expected)):
             return False
     return True
@@ -546,6 +548,8 @@ def build_observations(
     tier_b_since = dict(tier_b_since or {})
     findings: list[Finding] = []
     adapter = adapters[source_code]
+    # a source whose listing pages also carry values reads them through ``observations``
+    values_of = getattr(adapter, "observations", adapter.parse)
 
     parsed: list[tuple[str, list[FetchResult], pa.Table]] = []
     unknown: set[str] = set()
@@ -567,9 +571,9 @@ def build_observations(
             continue
         try:
             if source_code == "alfred" and int(pages[0].request.get("windows", "1")) > 1:
-                table = stitch_windows([(_window_start(p), adapter.parse(p)) for p in pages])
+                table = stitch_windows([(_window_start(p), values_of(p)) for p in pages])
             else:
-                table = pa.concat_tables([adapter.parse(p) for p in pages])
+                table = pa.concat_tables([values_of(p) for p in pages])
             flags = getattr(adapter, "parse_flags", None)
             for p in pages if flags else ():
                 for f in flags(p).to_pylist():
