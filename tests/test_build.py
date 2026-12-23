@@ -394,7 +394,6 @@ def test_fredmd_late_revised_file_keeps_published_rows(archive):
     assert [(f.code, f.provider_key) for f in res.findings] == [
         ("revised_vintage_not_applied", "md:2026-08")
     ]
-    assert "2026-09" in res.findings[0].detail
 
 
 # us_fredmd_indpro on the official files of December 2026: the revised August file ends in July
@@ -453,6 +452,51 @@ def test_fredmd_revised_file_waits_for_no_other_panel_nor_future_month(archive):
         (3.0, "vintage_month_end"),
     ]
     assert [f.code for f in res.findings] == ["revised_vintage_file"]
+
+
+def test_fredmd_newer_month_archived_after_a_revised_file(archive):
+    # known limit: what the revised file published is no longer built once September arrives late
+    _md(archive, "2026-08-md.csv", 1.0, utc(2026, 9, 2))
+    _md(archive, "2026-rev-08-md.csv", 1.5, utc(2026, 10, 2))
+    published = build(archive, source="fredmd").table.to_pylist()
+    assert [r["value"] for r in published] == [1.0, 1.5]
+    _md(archive, "2026-09-md.csv", 2.0, utc(2026, 10, 5))
+    res = build(archive, source="fredmd")
+    assert [r["value"] for r in res.table.to_pylist()] == [1.0, 2.0]
+    assert [f.code for f in res.findings] == ["revised_vintage_not_applied"]
+
+
+def test_fredmd_zip_of_both_panels_loses_only_the_repeated_month(archive):
+    import io
+    import zipfile
+
+    _md(archive, "2026-08-md.csv", 1.0, utc(2026, 10, 1))
+    _md(archive, "2026-09-md.csv", 2.0, utc(2026, 10, 2))
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("FRED-MD_2026m08.csv", "sasdate,RPI\nTransform:,5\n1/1/1959,1.5\n")
+        z.writestr("FRED-QD_2026m08.csv", "sasdate,GDPC1\nfactors,1\ntransform,5\n6/1/2026,9.0\n")
+    archive.put(
+        FetchResult("fredmd", "history.zip", "vintage", buf.getvalue(), "t", utc(2026, 11, 2), "ok")
+    )
+    res = build(archive, source="fredmd")
+    got = {(r["provider_key"], r["value"], r["known_at_basis"]) for r in res.table.to_pylist()}
+    assert got == {
+        ("md:RPI", 1.0, "vintage_month_end"),
+        ("md:RPI", 2.0, "vintage_month_end"),
+        ("qd:GDPC1", 9.0, "vintage_month_end"),
+    }
+    assert [f.provider_key for f in res.findings] == ["md:2026-08"]
+
+
+def test_fredmd_not_applied_finding_keeps_its_text(archive):
+    # the daily verdict compares the full text: a later month must not raise it again
+    _md(archive, "2026-08-md.csv", 1.0, utc(2026, 12, 1))
+    _md(archive, "2026-09-md.csv", 2.0, utc(2026, 12, 1, 1))
+    _md(archive, "2026-rev-08-md.csv", 1.5, utc(2026, 12, 1, 2))
+    before = build(archive, source="fredmd").findings
+    _md(archive, "2026-10-md.csv", 3.0, utc(2026, 12, 2))
+    assert build(archive, source="fredmd").findings == before
 
 
 def test_fredmd_revised_file_older_than_a_newer_revised_one(archive):

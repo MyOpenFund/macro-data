@@ -366,7 +366,10 @@ def _snapshot_versions(
     A revised or second file is left out when a newer month of its panel was known by the time it
     was fetched (finding ``revised_vintage_not_applied``): applied at its fetch time, it would
     outrank that newer month and take current reads back to an older one. "Known" is the newer
-    file's own date, not its fetch order, which is arbitrary in a first load.
+    file's own date, not its fetch order, which is arbitrary in a first load. The price: a revised
+    file already published, then a newer month archived late (its month over before the revised
+    fetch), leaves published rows this build no longer makes. They stay the latest until a vintage
+    changes those cells, and ``verify`` reports them as an error.
     """
     out: dict[tuple[str, str], list[_Version]] = defaultdict(list)
     seen_labels: set[tuple[str, str]] = set()  # (panel, month)
@@ -375,11 +378,14 @@ def _snapshot_versions(
     repeats: dict[int, tuple[str, str]] = {}  # snapshot index → (panel, month) of a revised file
     for fid, pages, table in groups:  # groups come in fetch order
         fetched = pages[0].fetched_at
-        by_label: dict[str | None, dict[str, dict[str, dict]]] = defaultdict(
+        # FRED-MD and FRED-QD publish the same months: one snapshot per panel (``md:``, ``qd:``)
+        by_month: dict[tuple[str, str | None], dict[str, dict[str, dict]]] = defaultdict(
             lambda: defaultdict(dict)
         )
         for r in table.to_pylist():
-            slot = by_label[r["vintage_label"]][r["provider_key"]]
+            label = r["vintage_label"]
+            panel = "" if label is None else r["provider_key"].partition(":")[0]
+            slot = by_month[(panel, label)][r["provider_key"]]
             have = slot.get(r["period"])
             if have is not None and have["value"] != r["value"]:
                 findings.append(
@@ -387,9 +393,8 @@ def _snapshot_versions(
                 )
             slot[r["period"]] = r
         revised = _is_revised_file(pages[0].request_key)
-        for label, keys in sorted(by_label.items(), key=lambda kv: kv[0] or ""):
-            # FRED-MD and FRED-QD publish the same months: a file holds one panel (``md:``, ``qd:``)
-            month = (next(iter(keys)).partition(":")[0], label)
+        for month, keys in sorted(by_month.items(), key=lambda kv: (kv[0][1] or "", kv[0][0])):
+            label = month[1]
             if label is None:
                 known = None
                 at = fetched
@@ -409,10 +414,9 @@ def _snapshot_versions(
     left_out = set()
     for i, (panel, label) in repeats.items():
         (at, *_), fid, *_ = snaps[i]
-        newer = [m for p, m, known_at in dated if p == panel and m > label and known_at <= at]
-        if newer:
+        if any(p == panel and m > label and known_at <= at for p, m, known_at in dated):
             left_out.add(i)
-            detail = f"{fid}: not applied, vintage {max(newer)} was already known at {at}"
+            detail = f"{fid}: a newer vintage was already known at its fetch, {at}"
             findings.append(Finding("revised_vintage_not_applied", f"{panel}:{label}", detail))
         else:
             findings.append(Finding("revised_vintage_file", label, fid))
