@@ -140,14 +140,21 @@ value. A revision dated too early is not detected.
 _LIMITS = """
 ## Known limits
 
-- **Euro-area unemployment, GDP level, sentiment and revised inflation** come from the ECB
-  Real-Time Database until the end of 2027. It has about eight vintages a year, so a value often
+- **Euro-area revisions** (inflation, unemployment, GDP level, sentiment) come from the ECB
+  Real-Time Database until the end of 2027. It has about eight vintages a year, so a revision often
   arrives days or weeks after its publication. Its dates were compared one by one with the
-  releases in December 2026: the cases above are the only ones found.
-- **Euro-area core inflation and GDP growth** have their first published values since 2015 but no
-  dated revisions: their full history is tier C, refused unless `allow_tier_c=True`.
+  releases in December 2026: the cases above are the only ones found. First published values of
+  inflation and unemployment come from the release itself, at its time; `ea_gdp_real` and
+  `ea_esi` have the ECB dates only.
+- **Euro-area core inflation, GDP growth, and the monthly change of industrial production and
+  retail trade** have their first published values (core inflation since 2015, the others since
+  2001) but no dated revisions: their full history is tier C, refused unless `allow_tier_c=True`.
+- **Euro-area GDP growth** is the first estimate available: about ten weeks after the quarter in
+  2001-2002, then 45 days (flash), then 30 days (preliminary flash) from 2016.
+- **The euro area grew** from 12 to 21 countries: a first value covers the countries of its day.
 - **Eurostat releases corrected in place** (inflation of January 2015 and January 2026, GDP of
-  13 May 2016 and 15 May 2019) are left out: Eurostat overwrote the original value.
+  13 May 2016 and 15 May 2019, industrial production of December 2024) are left out: Eurostat
+  overwrote the original value.
 - **US consumer price vintages** each have their own index base (changed in 1953, 1962, 1971 and
   1988 for the unadjusted index): compare values of one vintage only.
 - **Old US retail sales** (`us_retail_sales_sic`): for March 1970 to February 1972 and June 1991

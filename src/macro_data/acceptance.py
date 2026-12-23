@@ -225,7 +225,7 @@ def _hicp(store, now: datetime) -> Check:
     return check_ea_first_releases(
         rd.first_release(store, "ea_hicp_yoy").to_pylist(),
         "ea_hicp_yoy",
-        since=date(2015, 3, 1),
+        since=date(2001, 10, 1),
         step_months=1,
         now=now.date(),
         max_lag_months=3,
@@ -238,11 +238,27 @@ def _gdp(store, now: datetime) -> Check:
     return check_ea_first_releases(
         rd.first_release(store, "ea_gdp_qoq").to_pylist(),
         "ea_gdp_qoq",
-        since=date(2016, 4, 1),
+        since=date(2001, 4, 1),
         step_months=3,
         now=now.date(),
         max_lag_months=7,
     )
+
+
+def _ea_since_2001(series_id: str):
+    def check(store, now: datetime) -> Check:
+        from macro_data import read as rd
+
+        return check_ea_first_releases(
+            rd.first_release(store, series_id).to_pylist(),
+            series_id,
+            since=date(2001, 10, 1),
+            step_months=1,
+            now=now.date(),
+            max_lag_months=3,
+        )
+
+    return check
 
 
 def _fredmd(store, now: datetime) -> Check:
@@ -292,7 +308,11 @@ def _surprises(store, now: datetime) -> Check:
 
 
 # Series dated by a provider's vintage day -> the series holding its official first releases.
-OFFICIAL_RELEASES = {"ea_hicp_yoy": "ea_hicp_yoy", "ea_gdp_real": "ea_gdp_qoq"}
+OFFICIAL_RELEASES = {
+    "ea_hicp_yoy": "ea_hicp_yoy",
+    "ea_unemployment_rate": "ea_unemployment_rate",
+    "ea_gdp_real": "ea_gdp_qoq",
+}
 
 
 def known_before_release(store) -> list[tuple[str, str, str]]:
@@ -324,6 +344,10 @@ _CHECKS = (
     ("us_cpi_core_vintages", _cpi),
     ("ea_hicp_yoy_first_releases", _hicp),
     ("ea_gdp_qoq_first_releases", _gdp),
+    *(
+        (f"{sid}_first_releases", _ea_since_2001(sid))
+        for sid in ("ea_unemployment_rate", "ea_ip_mom", "ea_retail_mom")
+    ),
     ("fredmd_vs_alfred", _fredmd),
     ("curves_last_year", _curves),
     ("surprises", _surprises),

@@ -112,7 +112,10 @@ def test_daily_wiring(monkeypatch, tmp_path, capsys):
 
 
 def test_daily_uses_the_exemptions_of_the_catalogue(monkeypatch, tmp_path, capsys):
-    from macro_data import daily
+    import dataclasses
+    from datetime import date
+
+    from macro_data import catalog, daily
 
     _daily_env(monkeypatch, tmp_path)
     monkeypatch.setenv("MACRO_DATA_ADAPTERS", "")
@@ -123,8 +126,14 @@ def test_daily_uses_the_exemptions_of_the_catalogue(monkeypatch, tmp_path, capsy
         return daily.DailyReport(started_at=now)
 
     monkeypatch.setattr(daily, "run_daily", spy)
+    packaged = catalog.load_catalog()
+    ex = catalog.ReleaseCheckExemption(date(2028, 1, 1), "late source")
+    entry = dataclasses.replace(packaged.entries["ea_esi"], release_check_exemption=ex)
+    others = [e for s, e in packaged.entries.items() if s != "ea_esi"]
+    exempt = catalog.Catalog([*others, entry])
+    monkeypatch.setattr(catalog, "load_catalog", lambda *a, **k: exempt)
     main(["daily"])
-    assert got["exemption"]("ea_unemployment_rate").until.isoformat() == "2028-01-01"
+    assert got["exemption"]("ea_esi") is ex
     assert got["exemption"]("ea_hicp_yoy") is None and got["exemption"]("not_catalogued") is None
     capsys.readouterr()
 

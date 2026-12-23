@@ -174,11 +174,13 @@ Every choice the method does not fix is a parameter with a documented default.
 | dump before publishing | `MACRO_DATA_BACKUP_DIR` | `publish --write` | the store's convention |
 | curve capture lag | 7 days | `build_observations(max_capture_lag_days=)` | a point first seen later than this after publication was not observed then: tier C |
 | calendar dating | schedules captured before the event only | `build.calendar_times` | a later capture never re-dates built rows |
-| RTD → Eurostat boundary | RTD vintages to 2027-12-31, Eurostat captures from 2028-01-01 | `catalog/ea_core.toml` | captured history is tier C, refused by reads: an earlier switch would empty the series. Until then `ea_unemployment_rate` has its first print at the ECB bulletin; the daily job exempts it until that date (`release_check_exemption`) |
+| RTD → Eurostat boundary | RTD vintages to 2027-12-31, Eurostat captures from 2028-01-01 | `catalog/ea_core.toml` | captured history is tier C, refused by reads: an earlier switch would empty the series. First published values come from the releases themselves (`eurostat_releases`) |
 | daily release check | first-print rounds only (single, advance, preliminary flash, HICP flash), since the last `--write` run that read the releases, at most 7 days back | `daily.FIRST_PRINT_ROUNDS`, `run_daily(max_catch_up_days=)` | a revision round brings no first print; a skipped day is caught up. A series with a `release_check_exemption` in the packaged catalogue (date and reason) is listed under `exempted_releases`, not missing |
 | daily degrading findings | only those absent from the `--write` runs of the last 7 days whose outcome reached ntfy (or needed not) | `daily.verdict`, `daily._history` | the build re-reads the whole archive every day |
+| Eurostat release time | 11:00 Luxembourg from 2005; end of day before; the next day for an entry the feed dates after 11:00 | `calendar/rules.toml`, `adapters/eurostat_releases.py` `_feed_day` | the feed's own hours are wrong before November 2014 |
+| GDP rounds | first values more than 55 days after the quarter are `single` | `surprises._round` | no flash existed before 2003 |
 | weights-only corrigendum | a weights statement within 300 characters of the correction notice | `adapters/eurostat_releases.py` `NOTICE_WINDOW` | Marc's rule 2026-12-20: explicit text and no `rr` on a rate |
-| acceptance thresholds | HICP flashes from 2015-03, GDP flashes from 2016-Q2, ≤ 2 missing periods; curves ≥ 200 days in the last full year | `acceptance.py` | spec §11 |
+| acceptance thresholds | euro-area first values from 2001-10 (GDP from 2001-Q2), ≤ 2 missing periods; curves ≥ 200 days in the last full year | `acceptance.py` | spec §11 |
 | ad-hoc FRED series | id `xx_fred_<code>`, area `xx`, concept `fred`, tier A, no release rule | `catalog/user.py` | area unknown; never collides with a curated id |
 | ad-hoc release time | end of the vintage day, America/Chicago | `timing` fallback | never early |
 | `pull` sources | vintage `alfred`, `ecb_rtd`; capture `ecb`, `eurostat`, `bundesbank` | `standalone.PULL_SOURCES` | keyed fetches; capture sources tier C on a first pull |
@@ -217,6 +219,9 @@ Every choice the method does not fix is a parameter with a documented default.
 - Eurostat news releases corrected in place are excluded (their original values are lost),
   except a correction of the component weights only: kept when the text says so explicitly and
   no rate read carries Eurostat's `rr` mark (`corrected_weights_only` in the report).
+- Euro-area first published values (unemployment, HICP, GDP growth, industrial production, retail
+  trade) go back to 2001 and are read in the sentence that opens each release; anything that is
+  not an exact known wording is refused, never guessed. Earlier releases are not online as text.
 - Eurostat news releases: an unreadable release is reported (`unreadable_release`) when a later
   release parses; the newest unreadable one fails the build (a layout change).
 - The euro area is EA21 since January 2026: monthly Eurostat series use `EA21`, which a future

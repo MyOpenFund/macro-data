@@ -72,6 +72,7 @@ vintage_from = 2028-01-01
 
 [[series]]
 series_id = "ea_unemployment_rate"
+first_release_source = "eurostat_releases"
 title = "Euro area unemployment rate, 15-74, SA"
 area = "ea"
 concept = "labour"
@@ -89,10 +90,9 @@ vintage_to = 2027-12-31
 source_code = "eurostat"
 provider_key = "une_rt_m/M.SA.TOTAL.PC_ACT.T.EA21"
 vintage_from = 2028-01-01
-# Decided 2026-12-23. Move `until` with the switch date above.
-[series.release_check_exemption]
-until = 2028-01-01
-reason = "first print at the ECB bulletin, weeks after the Eurostat release, until the switch to Eurostat"
+[[series.segment]]
+source_code = "eurostat_releases"
+provider_key = "unemployment:rate"
 
 [[series]]
 series_id = "ea_ip_index"
@@ -109,6 +109,27 @@ surprise_methods = ["naive"]
 source_code = "eurostat"
 provider_key = "sts_inpr_m/M.PRD.B-D.SCA.I21.EA21"
 
+# First published monthly changes (2001 on). The index above is rebased every five years, so its
+# first values are not comparable over time; the published change is.
+[[series]]
+series_id = "ea_ip_mom"
+first_release_source = "eurostat_releases"
+title = "Euro area industrial production, B-D, SCA, change on the previous month"
+area = "ea"
+concept = "activity"
+unit = "percent"
+frequency = "M"
+pit_tier = "B"
+release_id = "eurostat.industrial_production"
+headline_transform = "level"
+surprise_methods = []
+[[series.segment]]
+source_code = "eurostat"
+provider_key = "sts_inpr_m/M.PRD.B-D.SCA.PCH_PRE.EA21"
+[[series.segment]]
+source_code = "eurostat_releases"
+provider_key = "industrial_production:mom"
+
 [[series]]
 series_id = "ea_retail_volume"
 title = "Euro area retail trade volume, G47, SCA, 2021=100"
@@ -123,6 +144,25 @@ surprise_methods = ["naive"]
 [[series.segment]]
 source_code = "eurostat"
 provider_key = "sts_trtu_m/M.VOL_SLS.G47.SCA.I21.EA21"
+
+[[series]]
+series_id = "ea_retail_mom"
+first_release_source = "eurostat_releases"
+title = "Euro area retail trade volume, G47, SCA, change on the previous month"
+area = "ea"
+concept = "activity"
+unit = "percent"
+frequency = "M"
+pit_tier = "B"
+release_id = "eurostat.retail_trade"
+headline_transform = "level"
+surprise_methods = []
+[[series.segment]]
+source_code = "eurostat"
+provider_key = "sts_trtu_m/M.VOL_SLS.G47.SCA.PCH_PRE.EA21"
+[[series.segment]]
+source_code = "eurostat_releases"
+provider_key = "retail_trade:mom"
 
 [[series]]
 series_id = "ea_esi"

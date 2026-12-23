@@ -118,8 +118,10 @@ def _round(entry, first: Mapping) -> str:
         if entry.frequency == "Q":
             quarter_end = _step(first["period_start"], -3) - timedelta(days=1)
             lag = (first["known_at"].date() - quarter_end).days
+            if lag > 55:  # before the flashes, or a quarter without one
+                return "single"
             return "preliminary_flash" if lag <= 35 else "flash"
-        return "flash"
+        return "flash" if entry.release_id == "eurostat.hicp" else "single"
     return "single"
 
 

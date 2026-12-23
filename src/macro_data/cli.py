@@ -193,13 +193,18 @@ def cmd_fetch(args, run_id: str) -> list[StepResult]:
     return [fetch(adapter, [req], archive, write=True)]
 
 
-RELEASES_FROM = "2015-01-01"
+RELEASES_FROM = "2015-01-01"  # tables of the HICP and GDP flashes
 
 
 def _fetch_releases(args, archive: RawArchive, adapter) -> list[StepResult]:
     """Feed pages (``--keys`` page numbers, default the newest page), then every listed release
-    of a read type since 2015 not yet archived, oldest first: each release is a new vintage of
-    its period, and the build keeps history append-only in fetch order."""
+    of a read type not yet archived, oldest first: the HICP and GDP flashes since 2015, and any
+    release whose lead in the feed cannot be read. The releases of 2001-2004, which the feed keeps
+    without text, are fetched once from the Commission's press corner."""
+    from macro_data.adapters.eurostat_leads import TOPICS
+    from macro_data.adapters.eurostat_releases import TABLE_TOPICS, press_codes
+
+    documents = set(TOPICS) - TABLE_TOPICS
     pages = tuple(args.keys or ("1",))
     if not args.write:
         return [StepResult("fetch", counts={"would_fetch_pages": len(pages)})]
@@ -213,13 +218,22 @@ def _fetch_releases(args, archive: RawArchive, adapter) -> list[StepResult]:
         except ParseError:
             continue
         for row in rows:
-            if row["release_type"] and row["published"].date().isoformat() >= RELEASES_FROM:
+            if row["release_type"] in documents or (
+                row["release_type"] and row["published"].date().isoformat() >= RELEASES_FROM
+            ):
                 listed[row["release_code"]] = row["published"]
     have = set(archive.request_keys("eurostat_releases", "release_page")) | set(
         archive.request_keys("eurostat_releases", "release_pdf")
     )
     todo = tuple(c for c, _ in sorted(listed.items(), key=lambda kv: kv[1]) if c not in have)
-    return [index, fetch(adapter, [FetchRequest("release", todo)], archive)]
+    seen = set(archive.request_keys("eurostat_releases", "press"))
+    press = tuple(c for c in press_codes() if c not in seen)
+    # apart, so that the press corner being down never holds back today's release
+    return [
+        index,
+        fetch(adapter, [FetchRequest("release", todo)], archive),
+        fetch(adapter, [FetchRequest("press", press)], archive),
+    ]
 
 
 def _rtdsm_files(catalog: Catalog) -> list[str]:
