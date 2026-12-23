@@ -36,13 +36,22 @@ def real_rows(key):
     return out
 
 
+SINCE = date(2021, 3, 1)
+
+
 @pytest.fixture(scope="module")
-def real(tmp_path_factory):
+def runs(tmp_path_factory):
     data = [r for k in SERIES for r in real_rows(k)]
+    both = {"series_ids": list(SERIES.values()), "methods": [NAIVE_V1, NAIVE_V2]}
     with make_store(tmp_path_factory.mktemp("v2"), "real", data) as store:
-        return compute_surprises(
-            store, CAT, series_ids=list(SERIES.values()), methods=[NAIVE_V1, NAIVE_V2]
+        return compute_surprises(store, CAT, **both), compute_surprises(
+            store, CAT, since=SINCE, **both
         )
+
+
+@pytest.fixture(scope="module")
+def real(runs):
+    return runs[0]
 
 
 def rows(res, sid, version):
@@ -145,6 +154,11 @@ def test_scale_window_floor_and_ties():
     months = [(DAY + timedelta(days=30 * i), float(i % 5)) for i in range(100)]
     now = DAY + timedelta(days=30 * 100)
     assert sp._mad_scale(months, now, years=5, min_history=24)[1] == 61
+    widening = [(DAY + timedelta(days=91 * i), float(i % 5) * (1 + i)) for i in range(40)]
+    late = DAY + timedelta(days=91 * 40)
+    assert sp._mad_scale(widening, late, years=5, min_history=24) == sp._mad_scale(
+        widening[-24:], late, years=5, min_history=24
+    )  # the last 24, not the first
     edge = now - timedelta(days=366 * 5)
     assert sp._mad_scale([(edge, 1.0), *months[-60:]], now, years=5, min_history=24)[1] == 61
     assert sp._mad_scale(months[:23], now, years=5, min_history=24) == (None, 23)
@@ -188,6 +202,13 @@ def test_root_exactly_on_the_limit_is_refused(tmp_path):
         res = compute_surprises(store, CAT, series_ids=["us_unemployment_rate"], methods=[NAIVE_V2])
     assert res.table.num_rows == 0
     assert {f.code for f in res.findings} >= {"naive_unstable_fit"}
+
+
+def test_a_run_since_a_date_publishes_the_rows_of_the_full_run(runs):
+    # the daily job computes the last days only: same rows, scale included
+    full, recent = (r.table.to_pylist() for r in runs)
+    assert recent == [r for r in full if r["released_at"].date() >= SINCE]
+    assert len(recent) > 300
 
 
 def test_refusals_reported_only_since(tmp_path):
@@ -240,6 +261,23 @@ def test_weekly_hole(tmp_path):
     last = date(2015, 1, 3) + timedelta(days=7 * 79)
     assert got[last]["n_obs"] == 79 - 4 - 5
     assert date(2015, 1, 3) + timedelta(days=7 * 61) not in got
+
+
+@pytest.mark.parametrize(
+    "sid, period, expected, std",
+    [
+        ("us_payrolls", "2015-06", 270.4449437143858, -0.6253082370452143),
+        ("us_payrolls", "2020-05", -200676.44408378532, 108.88654507531908),
+        ("us_unemployment_rate", "2024-06", 4.0315884077473925, 0.026469863033412564),
+        ("us_cpi_core_sa_index", "2015-06", 0.13985257493354697, 0.2542959737441855),
+        ("us_cpi_core_sa_index", "2024-06", 0.17078087570208694, -0.6463075720692069),
+    ],
+)
+def test_version_1_values_are_those_before_version_2(real, sid, period, expected, std):
+    # computed by the code before version 2; the tolerance is for the linear algebra library
+    r = rows(real, sid, 1)[period]
+    assert r["expected"] == pytest.approx(expected, rel=1e-8)
+    assert r["surprise_std"] == pytest.approx(std, rel=1e-6)
 
 
 def test_version_1_unchanged_by_the_new_parameters(real):
