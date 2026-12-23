@@ -1,5 +1,6 @@
 import json
 
+import pyarrow as pa
 import pytest
 
 from macro_data.cli import main
@@ -125,6 +126,38 @@ def test_daily_uses_the_exemptions_of_the_catalogue(monkeypatch, tmp_path, capsy
     main(["daily"])
     assert got["exemption"]("ea_unemployment_rate").until.isoformat() == "2028-01-01"
     assert got["exemption"]("ea_hicp_yoy") is None and got["exemption"]("not_catalogued") is None
+    capsys.readouterr()
+
+
+def test_daily_names_the_series_of_a_release_from_the_catalogue(monkeypatch, tmp_path, capsys):
+    from macro_data import daily
+
+    _daily_env(monkeypatch, tmp_path)
+    monkeypatch.setenv("MACRO_DATA_ADAPTERS", "")
+    got = {}
+
+    class FakeStore:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return None
+
+        def is_published(self, name):
+            return True
+
+        def read_asof(self, name):
+            return pa.table({"release_id": ["bls.employment_situation", "bls.unknown"]})
+
+    monkeypatch.setattr("open_data_store.reader.Store.open", lambda cfg: FakeStore())
+    monkeypatch.setattr(
+        daily,
+        "run_daily",
+        lambda now, **kw: got.update(kw) or daily.DailyReport(started_at=now),
+    )
+    main(["daily"])
+    known, unknown = got["releases"]()
+    assert "us_payrolls" in known["series_ids"].split(",") and unknown["series_ids"] == ""
     capsys.readouterr()
 
 

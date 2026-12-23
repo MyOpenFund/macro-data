@@ -35,13 +35,14 @@ source_code = "alfred"
 provider_key = "CPILFESL"
 
 # Not seasonally adjusted: the longest CPI vintages (1949 on, the adjusted series starts in 1972).
-# The index base changed over time (1967=100 until 1988): compare values of one vintage only.
+# Each vintage has its own index base (changed in 1953, 1962, 1971 and 1988): compare values of
+# one vintage only, never first values across a change.
 [[series]]
 series_id = "us_cpi_nsa_index"
 title = "CPI, all items, NSA"
 area = "us"
 concept = "price"
-unit = "index 1982-1984=100"
+unit = "index, base of the vintage (1982-1984=100 since 1988)"
 frequency = "M"
 seasonal_adjustment = "NSA"
 pit_tier = "A"
@@ -220,6 +221,8 @@ source_code = "alfred"
 provider_key = "RSAFS"
 
 # Discontinued in 2001 (SIC classification; us_retail_sales is NAICS): never spliced to it.
+# For 1970-03 to 1972-02 and 1991-06 to 1992-03 the first value ALFRED holds comes a month later
+# than usual: probably the first revision, never too early.
 # Its segment stays open: an end date would hide the series from any read as of a later day.
 [[series]]
 series_id = "us_retail_sales_sic"

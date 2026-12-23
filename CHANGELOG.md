@@ -5,7 +5,13 @@
 - Three longer US series, each with first published values: `us_cpi_nsa_index` (`CPIAUCNS`, vintages
   from 1949), `us_retail_sales_sic` (`RETAIL`, 1966 to 2001, discontinued) and `us_ahe_production`
   (`AHETPI`, from 1999). They differ in definition from `us_cpi_sa_index`, `us_retail_sales` and
-  `us_ahe_private`, so they are separate series; no surprise is computed for them.
+  `us_ahe_private`, so they are separate series; no surprise is computed for them. CPI vintages
+  have their own index base (1953, 1962, 1971, 1988), and 34 first values of the old retail series
+  arrive a month late in ALFRED. A user catalogue that already holds one of these codes is refused
+  with the way to fix it.
+- `macro_releases` no longer has `series_ids`: it came from the current catalogue, so adding a
+  series changed rows already published and the store refused the whole calendar batch. The series
+  of a release are the `macro_series` rows with its `release_id`.
 - Treasury: years before a curve exists (real yields before 2003) are not requested. A 1990-to-today
   load stopped on their 404 before any real yield was fetched.
 - Works with open-data-store 0.5 (`>=0.4.1,<0.6`, was `<0.5`); the Docker image installs 0.5.0.

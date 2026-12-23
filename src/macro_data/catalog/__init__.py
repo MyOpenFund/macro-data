@@ -155,6 +155,11 @@ class Catalog:
         """The catalogue entry a provider series belongs to (KeyError when none)."""
         return self.entries[self._owner[(source_code, provider_key)]]
 
+    def series_of_release(self, release_id: str) -> list[str]:
+        """Sorted series of one release. Read here, never from published release rows: those must
+        not change when a series is added."""
+        return sorted(sid for sid, e in self.entries.items() if e.release_id == release_id)
+
     def keys_for(self, source_code: str) -> list[str]:
         """Sorted provider keys of one source across the catalogue."""
         return sorted(k for c, k in self._owner if c == source_code)

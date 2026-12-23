@@ -440,7 +440,10 @@ def cmd_daily(args, run_id: str) -> list[StepResult]:
         with Store.open(cfg) as store:
             if not store.is_published("macro_releases_v1"):
                 return []
-            return store.read_asof("macro_releases_v1").to_pylist()
+            rows = store.read_asof("macro_releases_v1").to_pylist()
+        return [
+            {**r, "series_ids": ",".join(packaged.series_of_release(r["release_id"]))} for r in rows
+        ]
 
     def first_print_days(series_id: str) -> set:
         with Store.open(cfg) as store:
@@ -452,10 +455,10 @@ def cmd_daily(args, run_id: str) -> list[StepResult]:
 
     from macro_data.catalog import load_catalog
 
-    entries = load_catalog().entries
+    packaged = load_catalog()
 
     def exemption(series_id: str):
-        entry = entries.get(series_id)
+        entry = packaged.entries.get(series_id)
         return entry.release_check_exemption if entry else None
 
     report = run_daily(

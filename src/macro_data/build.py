@@ -875,7 +875,6 @@ UNSTATED_PERIOD = "unstated"
 
 def build_releases(
     archive: RawArchive,
-    catalog: Catalog,
     rules: Sequence[ReleaseRule],
     adapters: Mapping[str, Adapter],
     *,
@@ -893,8 +892,9 @@ def build_releases(
 
     One fact per scheduled event, keyed by ``(source_code, release_id, valid_date, round)`` with
     ``valid_date`` = the scheduled day (calendars often do not state the reference period; it is
-    in ``reference_period`` when they do, else ``unstated``). A capture before the event gives a
-    row known at the capture (``collected``, ``fetch_time``), ``released_at`` null and
+    in ``reference_period`` when they do, else ``unstated``). The rows never depend on the
+    catalogue: a series added to a release must not change what is published. A capture before
+    the event gives a row known at the capture (``collected``, ``fetch_time``), ``released_at`` null and
     ``scheduled_at`` set: nobody reads a scheduled release as released. A capture after it gives
     the row with ``released_at`` (known at that time: ``release_calendar`` when the calendar
     states the time, else the release rule). A moved event is a new day, so a new row; a changed
@@ -904,10 +904,6 @@ def build_releases(
 
     now = (now or datetime.now(UTC)).astimezone(UTC)
     adapter = adapters[source_code]
-    series_of: dict[str, list[str]] = defaultdict(list)
-    for e in catalog.entries.values():
-        if e.release_id:
-            series_of[e.release_id].append(e.series_id)
     findings: list[Finding] = []
     last_state: dict[tuple, tuple[datetime, bool]] = {}
     last_fetch: dict[tuple, datetime] = {}
@@ -974,7 +970,6 @@ def build_releases(
                     "round": ev["round"],
                     "scheduled_at": when.at,
                     "released_at": when.at if released else None,
-                    "series_ids": ",".join(sorted(series_of.get(ev["release_id"], []))) or None,
                 }
             )
     rows.sort(key=lambda x: (x["release_id"], x["valid_date"], x["round"], x["known_at"]))

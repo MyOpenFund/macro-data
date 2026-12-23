@@ -15,7 +15,7 @@ timezone-aware; a naive datetime raises `ValueError`.
 | `series_asof` | `(store, series_id, as_of, *, allow_tier_c=False, divergence_tolerance=0.005)` | one row per period as known at `as_of`: `period, period_start, value, status, known_at, known_at_basis, pit_tier, source_code, initial_backfill, observed_at` |
 | `first_release` | `(store, series_id, *, as_of=None)` | the first published value of every period, same columns; the entry's first-release source wins; `initial_backfill` rows excluded (history in a series' first vintage, added by a later vintage, or in its first FRED-MD/QD file), and so are the revisions of a period first seen in a tier-C capture |
 | `vintage_matrix` | `(store, series_id, start, end, *, as_of=None)` | column `period`, then one column per vintage date in `[start, end]` (provider zone) |
-| `releases` | `(store, start, end, *, source_code=None, as_of=None)` | `macro_releases` rows with a reference period starting in `[start, end]` |
+| `releases` | `(store, start, end, *, source_code=None, as_of=None)` | `macro_releases` rows with a reference period starting in `[start, end]`; the series of a release: `catalog(store, release_id=...)` |
 | `catalog` | `(store, *, as_of=None, **filters)` | `macro_series` rows |
 | `surprises` | `(store, *, series_id=None, release_id=None, method, as_of)` | `macro_surprises` rows known at `as_of`, of the highest rule version published |
 | `known_at_kind_effective` | `(basis) -> "published" \| "estimated" \| "collected"` | the spec's three-way kind for a `known_at_basis` (spec §17 S7) |

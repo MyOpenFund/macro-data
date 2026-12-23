@@ -96,7 +96,6 @@ def put(archive, payload, at):
 def build(archive, now=None):
     return build_releases(
         archive,
-        CAT,
         RULES,
         {"bls_calendar": CalendarAdapter("bls", contact="x")},
         source_code="bls_calendar",
@@ -110,13 +109,22 @@ def archive(tmp_path):
     return RawArchive(tmp_path / "a")
 
 
+def test_release_rows_do_not_name_series():
+    # published rows are immutable: a series added to a release must not change them
+    assert "series_ids" not in MACRO_RELEASES.schema.names
+    assert CAT.series_of_release("bls.cpi") == [
+        "us_cpi_core_sa_index",
+        "us_cpi_nsa_index",
+        "us_cpi_sa_index",
+    ]
+
+
 def test_future_release_known_at_is_fetch_time(archive):
     put(archive, cal(ev("20261210", "083000")), utc(2026, 11, 20))
     (r,) = build(archive).to_pylist()
     assert r["known_at"] == utc(2026, 11, 20) and r["released_at"] is None
     assert r["scheduled_at"] == utc(2026, 12, 10, 13, 30)
     assert (r["known_at_kind"], r["known_at_basis"]) == ("collected", "fetch_time")
-    assert r["series_ids"] == "us_cpi_core_sa_index,us_cpi_nsa_index,us_cpi_sa_index"
     put(archive, cal(ev("20261210", "083000")), utc(2026, 12, 11))
     t = build(archive)
     assert t.schema == MACRO_RELEASES.schema
@@ -163,7 +171,6 @@ def test_date_only_event_uses_rule(archive):
     )
     t = build_releases(
         archive,
-        CAT,
         RULES,
         {"eurostat_calendar": CalendarAdapter("eurostat")},
         source_code="eurostat_calendar",
@@ -184,7 +191,6 @@ def test_unreadable_capture_superseded_and_lenient(archive):
         build(archive)
     lenient = build_releases(
         archive,
-        CAT,
         RULES,
         {"bls_calendar": CalendarAdapter("bls", contact="x")},
         source_code="bls_calendar",
