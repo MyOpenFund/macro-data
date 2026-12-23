@@ -190,7 +190,7 @@ MACRO_SURPRISES = _contract(
         _opt(
             "surprise_std",
             pa.float64(),
-            doc="surprise / scale of the past surprises: standard deviation, or robust for naive v2.",
+            doc="surprise / scale of the past surprises (standard deviation; robust for naive v2).",
         ),
         _req("method", allowed=SURPRISE_METHODS),
         _req("method_version", pa.int16()),

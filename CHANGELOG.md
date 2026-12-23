@@ -8,13 +8,13 @@
 - `read.series_asof`, `first_release` and `vintage_matrix` warn with the number of periods left out
   because only tier-C rows hold them (`TierCWithheldWarning`; `pull` finding `tier_c_withheld`). Code that turns warnings into errors
   must filter it: a read of the past starts to warn once a later capture holds more periods.
+- Treasury: the record id that real-yield entries carry (`DailyTreasuryRealYieldCurveRateDataId`)
+  no longer fails the build of both curves.
 - Surprises: `naive` is now version 2. An unstable AR fit gives no row (`naive_unstable_fit`; the
   May 2020 payrolls forecast was −200 million jobs), a month never published drops only the
   regression rows it touches instead of restarting the window, and `surprise_std` uses the median
   absolute deviation of the last 5 years. Each row records `n_obs`, `p`, `root` and `scale_n`.
   Version 1 stays computable (`NAIVE_V1`).
-- Treasury: the record id that real-yield entries carry (`DailyTreasuryRealYieldCurveRateDataId`)
-  no longer fails the build of both curves.
 - FRED-MD/QD: the appendix zips of the official page are skipped, and the history zips' member
   names (`FRED-MD-2025m05.csv`, `FRED-QD_2018m05.csv`, `FRED-QD_2019m1.csv`) are read.
 - FRED-QD vintages are dated at the end of their month, like FRED-MD: a file of one panel no
