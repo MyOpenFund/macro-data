@@ -92,6 +92,7 @@ _CORRECTIONS_SCHEMA = pa.schema(
         ("series_id", pa.string()),
         ("source_code", pa.string()),
         ("vintage_day", pa.date32()),
+        ("periods", pa.string()),  # comma-separated labels; null: every period of the vintage
         ("known_at", pa.timestamp("us", tz="UTC")),
         ("certainty", pa.string()),
         ("reason", pa.string()),
@@ -245,6 +246,7 @@ def date_corrections(series_id: str | None = None) -> pa.Table:
             "series_id": sid,
             "source_code": c.source_code,
             "vintage_day": c.vintage_day,
+            "periods": ",".join(c.periods) or None,
             "known_at": c.known_at,
             "certainty": c.certainty,
             "reason": c.reason,

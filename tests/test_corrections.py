@@ -105,6 +105,8 @@ def entry_text(**kw):
         (entry_text(reason=None), "fields"),
         (entry_text(series_ids="[]"), "empty"),
         (entry_text(periods="[]"), "periods"),
+        (entry_text(periods="[2020-01-01]"), "periods"),
+        (entry_text(periods='"2020-01-01"'), "periods"),
         (entry_text() * 2, "duplicate id"),
         (entry_text() + entry_text(id='"b"'), "already corrected"),
     ],
@@ -227,6 +229,9 @@ def test_date_corrections_table():
     hicp = read.date_corrections("ea_hicp_yoy").to_pylist()
     assert len(hicp) == 7 and {r["certainty"] for r in hicp} == {"proven"}
     assert [r["vintage_day"] for r in hicp] == sorted(r["vintage_day"] for r in hicp)
+    assert {r["periods"] for r in hicp} == {None}
+    h15 = read.date_corrections("us_h15_cmt_2y").to_pylist()
+    assert [r["periods"] for r in h15] == ["2015-04-01", "2015-04-02"]
     assert read.date_corrections("us_payrolls").num_rows == 0
 
 

@@ -74,8 +74,9 @@ def load_corrections(path: Path | None = None) -> tuple[DateCorrection, ...]:
             raise ValueError(f"{what}: known_at must carry its UTC offset")
         if not d["series_ids"] or not d["reason"] or not d["evidence_url"]:
             raise ValueError(f"{what}: series_ids, reason and evidence_url must not be empty")
-        if "periods" in d and not d["periods"]:
-            raise ValueError(f"{what}: periods must not be empty; leave it out for all")
+        labels = d.get("periods", ["all"])
+        if type(labels) is not list or not labels or any(type(x) is not str for x in labels):
+            raise ValueError(f"{what}: periods must be a list of labels; leave it out for all")
         for sid in d["series_ids"]:
             k = (d["source_code"], sid, d["vintage_day"])
             if k in owned:

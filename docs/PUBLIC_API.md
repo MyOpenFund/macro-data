@@ -18,7 +18,7 @@ timezone-aware; a naive datetime raises `ValueError`.
 | `releases` | `(store, start, end, *, source_code=None, as_of=None)` | `macro_releases` rows with a reference period starting in `[start, end]`; the series of a release: `catalog(store, release_id=...)` |
 | `catalog` | `(store, *, as_of=None, **filters)` | `macro_series` rows |
 | `surprises` | `(store, *, series_id=None, release_id=None, method, as_of)` | `macro_surprises` rows known at `as_of`, of the highest rule version published; `expectation_flag` marks an expectation to treat with caution (`unstable_fit`): filter on it to drop such rows |
-| `date_corrections` | `(series_id=None)` | the documented corrections of provider dates that came too early: vintage day, corrected `known_at`, `certainty` (`proven` or `precaution`), reason, evidence ([list](DATA_ISSUES.md)) |
+| `date_corrections` | `(series_id=None)` | the documented corrections of provider dates that came too early: vintage day, `periods` (null = all of the vintage), corrected `known_at`, `certainty` (`proven` or `precaution`), reason, evidence ([list](DATA_ISSUES.md)) |
 | `known_at_kind_effective` | `(basis) -> "published" \| "estimated" \| "collected"` | the spec's three-way kind for a `known_at_basis` (spec §17 S7) |
 | `SegmentDivergence` | warning class | two providers of one series disagree on common periods |
 | `TierCWarning` | warning class | the result holds tier-C (latest-only) values |
