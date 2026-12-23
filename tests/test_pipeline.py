@@ -359,6 +359,33 @@ def test_publish_store_names_every_refused_batch(archive, tmp_path):
     )
 
 
+def test_publish_store_names_every_batch_left_in_error(monkeypatch, tmp_path):
+    # open-data-store 0.5 leaves a batch of an unknown contract in landing/, under ``errors``
+    import macro_data.pipeline as pipeline
+
+    class Rep:
+        exit_code = 1
+        fatal = None
+        quarantined = ()
+        errors = [
+            {"batch_id": "b1", "error": "unknown_contract:macro_x_v1 (no installed package)"},
+            {"batch_id": "b2", "error": "cannot open postgres:password=hunter2secret"},
+        ]
+
+    monkeypatch.setattr(pipeline, "publish_pending", lambda *a, **k: Rep())
+    cfg = StoreConfig(
+        data_root=tmp_path / "store", catalog="postgres:dbname=x password=hunter2secret"
+    )
+    res = pipeline.publish_store(cfg, "p", backup_dir=None)
+    assert res.status == "error" and res.counts == {"exit_code": 1}
+    assert [(f.code, f.provider_key) for f in res.findings] == [
+        ("batch_error", "b1"),
+        ("batch_error", "b2"),
+    ]
+    assert res.findings[0].detail == "unknown_contract:macro_x_v1 (no installed package)"
+    assert "hunter2secret" not in res.findings[1].detail
+
+
 def test_publish_store_refused_batch_without_a_readable_manifest(monkeypatch, tmp_path):
     import macro_data.pipeline as pipeline
 

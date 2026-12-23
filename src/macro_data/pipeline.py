@@ -581,6 +581,9 @@ def publish_store(cfg, run_id: str, *, backup_dir: Path | None) -> StepResult:
                 f"batch {q['batch_id']}: {reasons}",
             )
         )
+    # left in landing/ for the next run (unknown contract, undeclared source, database error)
+    for e in getattr(rep, "errors", ()):
+        res.findings.append(Finding("batch_error", e["batch_id"], str(e["error"])))
     res.findings = scrub_findings(res.findings, secrets)
     if rep.exit_code == 3:
         res.worsen("degraded")
