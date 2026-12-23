@@ -20,6 +20,9 @@ Eurostat content, reuse authorised with acknowledgement of the source (Commissio
 - `landing_2-30012015-bp.html`: landing page of 2-30012015-bp (PDF era), only its `og:` meta tags
   and the links to the PDFs kept.
 
-Releases: HICP flash 2-02032015-bp, 2-01022019-ap, 2-29052020-ap, 2-01022023-ap, 2-01032024-ap, 2-01122026-ap,
+- 2-04062019-ap, 2-30042020-bp and 2-31032021-ap were downloaded 2026-12-23; in the first one the
+  lines holding a single year are kept (its table header is split over them).
+
+Releases: HICP flash 2-02032015-bp, 2-01022019-ap, 2-04062019-ap, 2-29052020-ap, 2-31032021-ap, 2-01022023-ap, 2-01032024-ap, 2-01122026-ap,
 2-30012015-bp (revised); GDP flash (t+45) 2-13022015-ap, 2-14022019-ap, 2-14112025-ap; GDP
-preliminary flash (t+30) 2-31012019-ap, 2-31012023-ap, 2-30042024-bp, 2-30102026-ap.
+preliminary flash (t+30) 2-31012019-ap, 2-30042020-bp, 2-31012023-ap, 2-30042024-bp, 2-30102026-ap.

@@ -172,12 +172,15 @@ _WEIGHTS_ONLY = re.compile(
     r"[^.]*\bweights?\b[^.]*\bcorrect\w*[^.]*\.|[^.]*\bcorrect\w*[^.]*\bweights?\b[^.]*\.",
     re.I,
 )
+_ANY_DAY = re.compile(rf"\b\d{{1,2}}\s+(?:{_MONTH_RX})\s+\d{{4}}\b", re.I)
 _DOC_DAY = re.compile(rf"^\d+/\d{{4}}\s*[-\u2013]\s*(\d{{1,2}})\s+({_MONTH_RX})\s+(\d{{4}})", re.I)
 _MON = r"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sept?|Oct|Nov|Dec)"
 _MONTH_LABEL = re.compile(rf"({_MON})\.?\s+(\d{{4}}|\d{{2}})\b")
 _HICP_HEADER = re.compile(
     rf"(?:Weights?\s*\(\u2030\)\s*)?\d{{4}}((?:\s+{_MON}\.?\s+(?:\d{{4}}|\d{{2}}))+)"
 )
+# "Fe b": PDF text extraction can cut a month name in two.
+_CUT_MONTH = re.compile(r"\b([A-Z][a-z]) ([a-z])\b")
 _TOKEN = r"(?:-?\d+(?:\.\d+)?[a-z]*|:)"
 _TOKENS = rf"{_TOKEN}(?:\s+{_TOKEN})*"
 _HICP_ROWS = {
@@ -190,7 +193,7 @@ _HICP_ROWS = {
 _GDP_ANCHOR = re.compile(r"growth rates of GDP in volume", re.I)
 _GDP_VALUE = r"(?:-?\d+\.\d+|:)"
 _EA_ROW = re.compile(
-    rf"(Euro area(?:\s*\(EA(\d{{2}})\)|\s+(\d{{2}}))?|EA(\d{{2}}))\s*\**\s+"
+    rf"(Euro area(?:\s*\(EA(\d{{2}})\)|\s+(\d{{2}}))?|EA(\d{{2}})?)\s*\**\s+"
     rf"({_GDP_VALUE}(?:\s+{_GDP_VALUE})*)"
 )
 _EU_ROW = re.compile(r"EU\d*\b")
@@ -393,16 +396,32 @@ def _number(token: str, what: str) -> float:
         raise ParseError(f"{what}: {token!r} is not a number") from exc
 
 
-def _doc_day(lines: list[str]) -> date:
-    for ln in lines[:15]:
+def _doc_day(lines: list[str], code_day: date | None) -> date:
+    """The day printed at the top of the PDF. One PDF (2-31032021-ap) prints none: the day is then
+    the one in the release code, which every other release repeats."""
+    head = lines[:15]
+    for ln in head:
         m = _DOC_DAY.match(ln)
         if m:
             month = _MONTHS.index(m.group(2).lower()) + 1
             return date(int(m.group(3)), month, int(m.group(1)))
+    if code_day is not None and not any(_ANY_DAY.search(ln) for ln in head):
+        return code_day
     raise ParseError("no release date line ('NN/YYYY - D Month YYYY') in the PDF text")
 
 
 # --- HICP flash ---------------------------------------------------------------------------
+
+
+def _split_hicp_header(lines: list[str], anchor: int) -> tuple[int, list] | None:
+    """Table header printed one month or year per line (May to August 2019): everything between
+    the table's title and its first row, read as one line."""
+    for i in range(anchor + 1, min(anchor + 40, len(lines))):
+        if lines[i].startswith("All-items HICP"):
+            joined = _CUT_MONTH.sub(r"\1\2", " ".join(lines[anchor + 1 : i]))
+            m = _HICP_HEADER.fullmatch(joined)
+            return (i - 1, _MONTH_LABEL.findall(m.group(1))) if m else None
+    return None
 
 
 def _hicp(lines: list[str], flat: str, start: date) -> tuple[dict[str, float], set[str]]:
@@ -421,6 +440,8 @@ def _hicp(lines: list[str], flat: str, start: date) -> tuple[dict[str, float], s
         if m:
             header = (i, _MONTH_LABEL.findall(m.group(1)))
             break
+    if header is None:
+        header = _split_hicp_header(lines, anchor)
     if header is None:
         raise ParseError("HICP flash: no month header in the table")
     hi, labels = header
@@ -538,7 +559,7 @@ def read_release(code: str, text: str, published: datetime | None = None) -> Rel
     code_day = _code_day(code)
     lines = _lines(text)
     flat = _flat(text)
-    day = published.astimezone(LUXEMBOURG).date() if published else _doc_day(lines)
+    day = published.astimezone(LUXEMBOURG).date() if published else _doc_day(lines, code_day)
     if code_day is not None and day != code_day:
         raise ParseError(f"{code}: document dated {day}, code says {code_day}")
     start, label, freq = reference_period(flat)
@@ -667,8 +688,9 @@ class EurostatReleasesAdapter:
         page = resp.content
         page_url = str(resp.url)
         if b"component-euind-content" not in page:
+            # feed code 02-02062015-bp, document 2-02062015-BP-EN.pdf
             text = page.decode("utf-8", errors="replace")
-            m = re.search(rf'href="([^"]*/{re.escape(code)}-EN\.pdf[^"]*)"', text, re.I)
+            m = re.search(rf'href="([^"]*/{re.escape(code.lstrip("0"))}-EN\.pdf[^"]*)"', text, re.I)
             if m:
                 pdf = self._http().get(urljoin(SITE + "/", html.unescape(m.group(1))))
                 return FetchResult(

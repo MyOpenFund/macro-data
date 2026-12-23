@@ -34,6 +34,9 @@
 - `build` of a release calendar reports its findings (`calendar_no_mapped_event`,
   `superseded_bad_payload`), which were dropped; the step's status and the daily verdict do not
   change.
+- Eurostat news releases: eight flash releases of 2015-2021 that the parser refused are read (table
+  header split over lines, `EA` row without a composition, PDF without a date line, feed code with
+  a leading zero). Among them the first GDP estimate of 2020 Q1 (-3.8%). Found on a trial load.
 - `publish` reports one finding (`batch_refused`) per batch the open-data-store publisher refused,
   with its contract, batch id and reasons; the exit code does not change.
 - `publish` also reports one finding (`batch_error`) per batch the publisher left in `landing/` on an
