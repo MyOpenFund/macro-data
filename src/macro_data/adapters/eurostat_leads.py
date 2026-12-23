@@ -173,7 +173,9 @@ def _monthly(topic: str, sentences: list[str]) -> tuple[date, float]:
         if ref is not None:  # after the yearly change: "Compared to June 2004, sales rose by ..."
             m = _PERIOD_MONTH.match(re.sub(r"^Compared (?:to|with) ", "", s))
             move = _MOVE_IN_EA.search(s) or _MOVE_RESPECTIVE.search(s)
-            if s.startswith("Compared") and m and m.group(2) and move:
+            # "industrial production in capital goods": a component
+            part = re.search(rf"(?:{_SUBJECT[topic].pattern}) (?:in|of|for)\b", s, re.I)
+            if s.startswith("Compared") and m and m.group(2) and move and not part:
                 if _month(m.group(1), int(m.group(2))) == _before(ref, 1):
                     return ref, _signed(move)
             continue
@@ -183,12 +185,8 @@ def _monthly(topic: str, sentences: list[str]) -> tuple[date, float]:
         months = [_month(n, int(y)) for n, y in _PERIOD_MONTH.findall(s) if y]
         # "..., production fell by 17.1% compared with March 2020": a sentence that opens with its
         # own month states that month's (revised) figure, never the one before's
-        if (
-            pair is None
-            and opened
-            and not opening
-            and re.search(r"(?i)\bcompared (?:to|with)\b", s)
-        ):
+        continues = re.search(r"(?i)\bcompared (?:to|with)\b", s) and " when " not in s
+        if pair is None and opened and continues and not opening:
             pair = (opened, months[0]) if months == [_before(opened, 1)] else None
         opened = _month(opening[-1][0], int(opening[-1][1])) if opening else None
         if not _SUBJECT[topic].search(s) or move is None or pair is None:
@@ -218,11 +216,14 @@ def _read_lead(topic: str, text: str, day: date) -> tuple[date, float]:
         raise ValueError(f"unknown topic {topic!r}")
     flat = _clean(text)[:LEAD_CHARS]
     if topic in ("unemployment", "hicp_flash"):
-        for rx in _UNEMPLOYMENT if topic == "unemployment" else (_HICP,):
-            for m in rx.finditer(flat):
-                before = flat[: m.start()].rsplit(". ", 1)[-1]
-                if not re.search(rf"{_EA}", before + m.group(), re.I):
-                    continue  # the EU, a country: only a sentence that names the euro area counts
+        patterns = _UNEMPLOYMENT if topic == "unemployment" else (_HICP,)
+        found = [m for rx in patterns for m in rx.finditer(flat)]
+        for m in sorted(found, key=lambda m: m.start()):  # the headline comes first
+            sentence = flat[: m.start()].rsplit(". ", 1)[-1] + m.group()
+            # not the EU, a member state or the young
+            if re.search(_EA, sentence, re.I) and not re.search(
+                r"\b(?:youth|young|among)\b", sentence
+            ):
                 return _dated(m.group("month"), m.group("year"), day), float(m.group("value"))
         raise ParseError(f"{topic}: no rate with its month in the lead")
     sentences = _SENTENCE.split(flat)

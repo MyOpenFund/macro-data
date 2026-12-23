@@ -436,6 +436,39 @@ def test_only_a_sentence_on_the_euro_area_gives_unemployment():
     assert read_lead("unemployment", text + euro, date(2026, 12, 1)) == (date(2026, 10, 1), 6.3)
 
 
+@pytest.mark.parametrize(
+    ("topic", "text"),
+    [
+        (
+            "industrial_production",
+            "In October 2026, output slipped. This compared with September 2026, when industrial "
+            "production rose by 0.6% in the euro area.",
+        ),
+        (
+            "industrial_production",
+            "In October 2026, compared with October 2025, industrial production rose by 1.2% in "
+            "the euro area. Compared with September 2026, industrial production in capital goods "
+            "rose by 0.9% in the euro area.",
+        ),
+        (
+            "unemployment",
+            "In the euro area, the youth unemployment rate was 14.4% in October 2026.",
+        ),
+    ],
+)
+def test_a_neighbouring_figure_is_refused(topic, text):
+    with pytest.raises(ParseError):
+        read_lead(topic, text, date(2026, 12, 7))
+
+
+def test_the_first_rate_of_the_text_wins():
+    text = (
+        "In October 2026, the euro area seasonally adjusted unemployment rate was 6.4%, stable. "
+        "Elsewhere in the euro area, unemployment was 10.4% in October 2026."
+    )
+    assert read_lead("unemployment", text, date(2026, 12, 1)) == (date(2026, 10, 1), 6.4)
+
+
 def test_a_period_too_old_for_its_release_is_refused():
     text = "The euro area unemployment rate was 6.3% in October 2025."
     with pytest.raises(ParseError, match="not one a release"):
