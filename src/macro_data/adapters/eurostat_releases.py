@@ -24,11 +24,12 @@ Kinds:
   and fails at parse.
 
 ``parse`` on a release returns ``RAW_OBS_SCHEMA`` rows with ``vintage_day`` = release day (the
-document's own date, checked against the code) and ``vintage_label`` = release code. Values are
-read from the release's table and checked against the lead sentence and the reference period;
-any other layout raises ``ParseError``. In a table with several euro-area rows (EA18/EA19 in
-2015, "Euro area 19/20" in January 2023) the row of the composition in force in the reference
-period is taken (``ea_composition``), as Eurostat's moving-composition series do.
+document's own date, checked against the code; ``UNDATED_PDFS`` print none) and
+``vintage_label`` = release code. Values are read from the release's table and checked against
+the lead sentence and the reference period; any other layout raises ``ParseError``. In a table
+with several euro-area rows (EA18/EA19 in 2015, "Euro area 19/20" in January 2023) the row of
+the composition in force in the reference period is taken (``ea_composition``), as Eurostat's
+moving-composition series do.
 
 **Releases revised in place.** Eurostat overwrites a release it corrects (e.g. 2-30012015-BP,
 "This News Release has been revised following an inversion of the data ..."). The value first
@@ -91,6 +92,9 @@ FEED_PARAMS = {
     f"{_P}collection": "CAT_PREREL",
 }
 LUXEMBOURG = ZoneInfo("Europe/Luxembourg")
+# PDFs checked by hand to print no release date: dated by their release code (the feed's published
+# day agrees). Any other PDF whose date is not read is refused.
+UNDATED_PDFS = frozenset({"2-31032021-ap"})
 # The reference quarter is looked for in the lead only (notes further down name other quarters).
 LEAD_CHARS = 2000
 
@@ -178,6 +182,8 @@ _MONTH_LABEL = re.compile(rf"({_MON})\.?\s+(\d{{4}}|\d{{2}})\b")
 _HICP_HEADER = re.compile(
     rf"(?:Weights?\s*\(\u2030\)\s*)?\d{{4}}((?:\s+{_MON}\.?\s+(?:\d{{4}}|\d{{2}}))+)"
 )
+# "Fe b": PDF text extraction can cut a month name in two.
+_CUT_MONTH = re.compile(r"\b([A-Z][a-z]) ([a-z])\b")
 _TOKEN = r"(?:-?\d+(?:\.\d+)?[a-z]*|:)"
 _TOKENS = rf"{_TOKEN}(?:\s+{_TOKEN})*"
 _HICP_ROWS = {
@@ -190,7 +196,7 @@ _HICP_ROWS = {
 _GDP_ANCHOR = re.compile(r"growth rates of GDP in volume", re.I)
 _GDP_VALUE = r"(?:-?\d+\.\d+|:)"
 _EA_ROW = re.compile(
-    rf"(Euro area(?:\s*\(EA(\d{{2}})\)|\s+(\d{{2}}))?|EA(\d{{2}}))\s*\**\s+"
+    rf"(Euro area(?:\s*\(EA(\d{{2}})\)|\s+(\d{{2}}))?|EA(\d{{2}})?)\s*\**\s+"
     rf"({_GDP_VALUE}(?:\s+{_GDP_VALUE})*)"
 )
 _EU_ROW = re.compile(r"EU\d*\b")
@@ -405,6 +411,17 @@ def _doc_day(lines: list[str]) -> date:
 # --- HICP flash ---------------------------------------------------------------------------
 
 
+def _split_hicp_header(lines: list[str], anchor: int) -> tuple[int, list] | None:
+    """Table header printed one month or year per line (May to August 2019): everything between
+    the table's title and its first row, read as one line."""
+    for i in range(anchor + 1, min(anchor + 40, len(lines))):
+        if lines[i].startswith("All-items HICP"):
+            joined = _CUT_MONTH.sub(r"\1\2", " ".join(lines[anchor + 1 : i]))
+            m = _HICP_HEADER.fullmatch(joined)
+            return (i - 1, _MONTH_LABEL.findall(m.group(1))) if m else None
+    return None
+
+
 def _hicp(lines: list[str], flat: str, start: date) -> tuple[dict[str, float], set[str]]:
     """Headline and core rates of the reference month, and the keys whose rate token carries
     Eurostat's ``rr`` mark (revised due to error correction)."""
@@ -421,6 +438,8 @@ def _hicp(lines: list[str], flat: str, start: date) -> tuple[dict[str, float], s
         if m:
             header = (i, _MONTH_LABEL.findall(m.group(1)))
             break
+    if header is None:
+        header = _split_hicp_header(lines, anchor)
     if header is None:
         raise ParseError("HICP flash: no month header in the table")
     hi, labels = header
@@ -462,7 +481,7 @@ def _gdp(lines: list[str], flat: str, start: date, label: str) -> dict[str, floa
     rows: list[tuple[int | None, list[str]]] = []
     for i in range(anchor + 1, min(anchor + 40, len(lines))):
         ln = lines[i]
-        if rows and _EU_ROW.match(ln):
+        if _EU_ROW.match(ln):  # the end of the euro area rows, read or not
             break
         m = _EA_ROW.fullmatch(ln)
         if m:
@@ -538,7 +557,12 @@ def read_release(code: str, text: str, published: datetime | None = None) -> Rel
     code_day = _code_day(code)
     lines = _lines(text)
     flat = _flat(text)
-    day = published.astimezone(LUXEMBOURG).date() if published else _doc_day(lines)
+    if published:
+        day = published.astimezone(LUXEMBOURG).date()
+    elif code in UNDATED_PDFS and code_day is not None:
+        day = code_day
+    else:
+        day = _doc_day(lines)
     if code_day is not None and day != code_day:
         raise ParseError(f"{code}: document dated {day}, code says {code_day}")
     start, label, freq = reference_period(flat)
@@ -667,8 +691,9 @@ class EurostatReleasesAdapter:
         page = resp.content
         page_url = str(resp.url)
         if b"component-euind-content" not in page:
+            # feed code 02-02062015-bp, document 2-02062015-BP-EN.pdf
             text = page.decode("utf-8", errors="replace")
-            m = re.search(rf'href="([^"]*/{re.escape(code)}-EN\.pdf[^"]*)"', text, re.I)
+            m = re.search(rf'href="([^"]*/{re.escape(code.lstrip("0"))}-EN\.pdf[^"]*)"', text, re.I)
             if m:
                 pdf = self._http().get(urljoin(SITE + "/", html.unescape(m.group(1))))
                 return FetchResult(

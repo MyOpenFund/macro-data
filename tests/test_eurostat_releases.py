@@ -82,6 +82,36 @@ def test_parse_flash_hicp_pdf_2019_single_month():
     )
 
 
+def test_parse_flash_hicp_pdf_2019_header_split_over_lines():
+    # May to August 2019: one month or year per line, a month cut in two ("Fe b")
+    t = text("2-04062019-ap")
+    assert "\nFe b" in t
+    rel = read_release("2-04062019-ap", t)
+    check_rows(
+        rel.rows,
+        "2-04062019-ap",
+        date(2019, 6, 4),
+        "2019-05",
+        "M",
+        {"hicp_flash:headline": 1.2, "hicp_flash:core": 0.8},
+    )
+
+
+def test_parse_flash_hicp_pdf_2021_without_date_line():
+    # the PDF prints no release date: the day is the one in the release code
+    rel = read_release("2-31032021-ap", text("2-31032021-ap"))
+    check_rows(
+        rel.rows,
+        "2-31032021-ap",
+        date(2021, 3, 31),
+        "2021-03",
+        "M",
+        {"hicp_flash:headline": 1.3, "hicp_flash:core": 0.9},
+    )
+    with pytest.raises(ParseError, match="no release date line"):
+        read_release("2-31032022-ap", text("2-31032021-ap"))  # only the PDF checked by hand
+
+
 def test_parse_flash_hicp_pdf_2020_month_before_value():
     rel = read_release("2-29052020-ap", text("2-29052020-ap"))
     check_rows(
@@ -168,6 +198,19 @@ def test_parse_gdp_flash_pdf_2019_preliminary():
         "2018Q4",
         "Q",
         {"gdp_flash:qoq": 0.2, "gdp_flash:yoy": 1.2},
+    )
+
+
+def test_parse_gdp_flash_pdf_2020_euro_area_row_without_composition():
+    rel = read_release("2-30042020-bp", text("2-30042020-bp"))
+    assert rel.release_type == "gdp_preliminary_flash"
+    check_rows(
+        rel.rows,
+        "2-30042020-bp",
+        date(2020, 4, 30),
+        "2020Q1",
+        "Q",
+        {"gdp_flash:qoq": -3.8, "gdp_flash:yoy": -3.3},
     )
 
 
@@ -333,6 +376,28 @@ def _swap(code, old, new):
         ("2-01022019-ap", lambda: _swap("2-01022019-ap", "2019 Jan 2019", "2019 January")),
         # release date unreadable
         ("2-01022019-ap", lambda: _swap("2-01022019-ap", "22/2019", "No. 22")),
+        # split header: a month missing, or a last month that is not the reference month
+        ("2-04062019-ap", lambda: _swap("2-04062019-ap", "Fe b", "")),
+        ("2-04062019-ap", lambda: _swap("2-04062019-ap", "Fe b", "Total")),
+        (
+            "2-04062019-ap",
+            lambda: _swap("2-04062019-ap", "in May 2019, down", "in June 2019, down"),
+        ),
+        ("2-29052020-ap", lambda: _swap("2-29052020-ap", "29 May 2020", "30 Ma y 2020")),
+        ("2-29052020-ap", lambda: _swap("2-29052020-ap", "86/2020  -  29 May 2020", "30/05/2020")),
+        # split header with a stray line
+        (
+            "2-04062019-ap",
+            lambda: _swap("2-04062019-ap", "\nAll-items HICP", "\nTotal\nAll-items HICP"),
+        ),
+        # euro area row unreadable: the row of a following table is not taken instead
+        (
+            "2-30042020-bp",
+            lambda: (
+                _swap("2-30042020-bp", "EA 0.1 0.3 0.1 -3.8 ", "EA 0.1 0.3 0.1 -3.8p ")
+                + "EA 0.2 0.2 0.3 -3.8 1.2 1.1 1.1 0.3\n"
+            ),
+        ),
         # release date contradicts the code
         ("2-01022019-ap", lambda: _swap("2-01022019-ap", "1 February 2019", "2 February 2019")),
         # GDP table without a euro area row of the period's composition
@@ -507,6 +572,21 @@ def test_fetch_pdf_era_release_archives_the_english_pdf():
     )
     assert res.request["url"] == str(seen[1].url)
     assert all(r.headers["user-agent"] == USER_AGENT for r in seen)
+
+
+def test_fetch_finds_the_pdf_of_a_code_with_a_leading_zero():
+    # feed code 02-02062015-bp, document 2-02062015-BP-EN.pdf
+    link = "/eurostat/documents/2995521/6857619/2-02062015-BP-EN.pdf/64610a27?t=1433172385000"
+
+    def handler(req):
+        if "product" in req.url.path:
+            return httpx.Response(200, content=f'<a href="{link}"></a>'.encode())
+        return httpx.Response(200, content=b"%PDF-1.4 fake")
+
+    a = EurostatReleasesAdapter(_client(handler))
+    (res,) = list(a.fetch(FetchRequest("release", ("02-02062015-bp",))))
+    assert res.kind == "release_pdf" and res.request_key == "02-02062015-bp"
+    assert res.request["url"] == f"https://ec.europa.eu{link}"
 
 
 def test_fetch_html_era_release_archives_the_page():

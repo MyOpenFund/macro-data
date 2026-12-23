@@ -1,0 +1,39 @@
+ 
+ 
+Flash estimate - March 2021 
+Euro area annual inflation up to 1.3% 
+ 
+ 
+Euro area annual inflation is expected to be 1.3% in March 2021, up from 0.9% in February according to a flash 
+estimate from Eurostat, the statistical office of the European Union. 
+Looking at the main components of euro area inflation, energy is expected to have the highest annual rate in March 
+(4.3%, compared with -1.7% in February), followed by services (1.3%, compared with 1.2% in February), food, 
+alcohol & tobacco (1.1%, compared with 1.3% in February) and non-energy industrial goods (0.3%, compared with 
+1.0% in February). 
+All-items HICP
+Food, alcohol & 
+tobacco
+Energy
+Non-energy industrial 
+goods
+Services
+0 1 2 3 4 5
+Euro area annual inflation, March 2021, %
+ 
+Euro area annual inflation and its components, % 
+Weights
+(‰)
+Monthly 
+rate
+2021 Mar 20 Oct 20 Nov 20 Dec 20 Jan 21 Feb 21 Mar 21 Mar 21
+All-items HICP 1000.0   0.7  -0.3  -0.3  -0.3   0.9   0.9   1.3e   0.9e
+All-items excluding:
+> energy  905.0   1.3   0.6   0.6   0.5   1.5   1.2   1.0e   0.8e
+> energy, unprocessed food  854.5   1.2   0.4   0.4   0.4   1.4   1.2   1.0e   0.8e
+> energy, food, alcohol & tobacco  687.4   1.0   0.2   0.2   0.2   1.4   1.1   0.9e   1.0e
+Food, alcohol & tobacco  217.6   2.4   2.0   1.9   1.3   1.5   1.3   1.1e   0.1e
+> processed food, alcohol & tobacco  167.1   2.1   1.3   1.2   1.1   1.3   1.3   1.0e   0.2e
+> unprocessed food   50.5   3.6   4.3   4.2   2.1   2.0   1.5   1.5e  -0.4e
+Energy   95.0  -4.5  -8.2  -8.3  -6.9  -4.2  -1.7   4.3e   2.6e
+Non-energy industrial goods  269.1   0.5  -0.1  -0.3  -0.5   1.5   1.0   0.3e   2.2e
+Services  418.3   1.3   0.4   0.6   0.7   1.4   1.2   1.3e   0.2e
