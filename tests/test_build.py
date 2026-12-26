@@ -9,7 +9,7 @@ from macro_data.adapters.base import RAW_OBS_SCHEMA
 from macro_data.adapters.fred import FredAdapter
 from macro_data.adapters.fredmd import FredMdAdapter
 from macro_data.archive import FetchResult, RawArchive
-from macro_data.build import build_catalog_rows, build_observations
+from macro_data.build import REVISED_FILE_DELAY, build_catalog_rows, build_observations
 from macro_data.catalog import CatalogEntry, Segment, load_catalog
 from macro_data.contracts import MACRO_OBSERVATIONS, MACRO_SERIES
 from macro_data.timing import load_rules
@@ -382,6 +382,51 @@ def test_fredmd_revised_file_fetched_first_never_month_end(archive):
         (1.0, "vintage_month_end"),
         (1.5, "fetch_time"),
     ]
+
+
+def test_fredmd_revised_file_fetched_inside_its_month_dated_after_the_regular_file(archive):
+    # Rule 7 of 12-23: the regular file of December is dated at the end of December; a revised
+    # file fetched on the 20th must not sort before it, or reads from 1 January would return the
+    # uncorrected value.
+    _md(archive, "2026-12-md.csv", 1.0, utc(2026, 12, 5))
+    _md(archive, "2026-rev-12-md.csv", 1.5, utc(2026, 12, 20))
+    res = build(archive, source="fredmd", now=utc(2027, 1, 15))
+    got = sorted(res.table.to_pylist(), key=lambda r: r["known_at"])
+    month_end = datetime(2027, 1, 1, 4, 59, 59, tzinfo=UTC)
+    assert [(r["value"], r["known_at"], r["known_at_basis"]) for r in got] == [
+        (1.0, month_end, "vintage_month_end"),
+        (1.5, month_end + REVISED_FILE_DELAY, "vintage_month_end"),
+    ]
+    assert got[1]["known_at_kind"] == "published"
+    assert [f.code for f in res.findings] == ["revised_vintage_file"]
+
+
+def test_fredmd_revised_file_inside_its_month_waits_in_a_build_before_month_end(archive):
+    # built on the 21st: the revised value is not known yet by our rule, so it is held back
+    _md(archive, "2026-12-md.csv", 1.0, utc(2026, 12, 5))
+    _md(archive, "2026-rev-12-md.csv", 1.5, utc(2026, 12, 20))
+    res = build(archive, source="fredmd", now=utc(2026, 12, 21))
+    assert res.table.num_rows == 0
+    assert sorted(f.code for f in res.findings) == ["held_back_future", "revised_vintage_file"]
+
+
+def test_fredmd_revised_file_inside_its_month_without_the_regular_file(archive):
+    # adversarial: the regular file was never archived; the revised one still waits for the month
+    _md(archive, "2026-rev-11-md.csv", 1.5, utc(2026, 11, 20))
+    (r,) = build(archive, source="fredmd", now=utc(2027, 1, 15)).table.to_pylist()
+    assert r["known_at"] == datetime(2026, 12, 1, 4, 59, 59, tzinfo=UTC) + REVISED_FILE_DELAY
+
+
+def test_fredmd_second_copy_inside_its_month_dated_after_the_regular_file(archive):
+    # a second file of the month (not named rev) follows the same rule
+    _md(archive, "2026-11-md.csv", 1.0, utc(2026, 11, 3))
+    _md(archive, "FRED-MD_2026m11.csv", 1.5, utc(2026, 11, 25))
+    got = sorted(
+        build(archive, source="fredmd", now=utc(2027, 1, 15)).table.to_pylist(),
+        key=lambda r: r["known_at"],
+    )
+    assert [r["value"] for r in got] == [1.0, 1.5]
+    assert got[1]["known_at"] > got[0]["known_at"]
 
 
 def test_fredmd_late_revised_file_keeps_published_rows(archive):

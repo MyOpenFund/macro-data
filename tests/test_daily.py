@@ -466,3 +466,151 @@ def test_scrub_is_bounded_and_spares_prose():
     assert scrub("basic check failed") == "basic check failed"
     assert scrub("Authorization: Bearer abcdefghijklmnop.qr") == "Authorization: Bearer ***"
     assert scrub("postgresql://u:p@ss/w@nas/db") == "postgresql://u:***@nas/db"
+
+
+# --- Rule 2 of 12-24: an early row in the store keeps the job degraded ---------------------------
+
+
+def test_early_row_in_the_store_degrades_every_day_until_it_is_gone(tmp_path):
+    early = Finding("known_before_release", "ea_hicp_yoy", "2025-12: ecb_rtd known 2026-01-06")
+
+    def run_with(findings, day):
+        def check():
+            step = StepResult("known before release", findings=list(findings))
+            if findings:
+                step.worsen("degraded")
+            return step
+
+        return run_daily(
+            NOW + timedelta(days=day),
+            run_step=lambda s: [StepResult(s)],
+            publish_store=lambda: StepResult("publish store"),
+            surprises=lambda since: [],
+            releases=lambda: [],
+            first_print_days=lambda s: set(),
+            early_dates=check,
+            sources=("alfred",),
+            reports_dir=tmp_path,
+            ntfy_url="",
+        )
+
+    # the correction is added on day 2: the row stays in the store, so does the alarm
+    for day in range(4):
+        assert run_with([early], day).status == "degraded", day
+    assert run_with([], 4).status == "ok"  # a RULE_VERSION bump republished without it
+
+
+def test_unmatched_date_correction_degrades_every_day(tmp_path):
+    f = Finding("date_correction_unmatched", "ea_hicp_yoy", "ecb-x: no row dated 2026-01-05")
+    steps = lambda s: [StepResult("build", "degraded", findings=[f])]  # noqa: E731
+    for day in range(3):
+        assert _quiet(NOW + timedelta(days=day), tmp_path, steps=steps).status == "degraded"
+
+
+def test_state_codes_are_degrading_codes():
+    from macro_data.daily import STATE_CODES
+    from macro_data.pipeline import DEGRADING
+
+    assert {"known_before_release", "date_correction_unmatched"} <= STATE_CODES
+    assert {"known_before_release", "date_correction_unmatched"} <= DEGRADING
+
+
+# --- Rule 3 of 12-24: surprises since the last good run ----------------------------------------
+
+
+def _surprise_run(now, tmp, *, status="ok", seen=None, record=True):
+    calls = seen if seen is not None else []
+
+    def steps(s):
+        return [StepResult(s, status)]
+
+    return run_daily(
+        now,
+        run_step=steps,
+        publish_store=lambda: StepResult("publish store"),
+        surprises=lambda since: calls.append(since) or [],
+        releases=lambda: [],
+        first_print_days=lambda s: set(),
+        sources=("alfred",),
+        reports_dir=tmp,
+        ntfy_url="",
+        record=record,
+    ), calls
+
+
+def test_surprises_after_daily_ok_runs_cover_the_last_seven_days_and_one(tmp_path):
+    _surprise_run(NOW, tmp_path)
+    r, calls = _surprise_run(NOW + timedelta(days=1), tmp_path)
+    assert calls == [(NOW - timedelta(days=7)).date()]  # the last ok run's window start
+    assert r.surprises_since == (NOW - timedelta(days=7)).date()
+    assert r.status == "ok"
+
+
+def test_surprises_after_a_stop_start_from_the_last_good_run(tmp_path):
+    # the NAS was off 20 days: a value released on day 3 lands now with its true past date
+    _surprise_run(NOW, tmp_path)
+    r, calls = _surprise_run(NOW + timedelta(days=20), tmp_path)
+    assert calls == [(NOW - timedelta(days=7)).date()]
+    assert not [f for s in r.steps for f in s.findings]  # within the cap: nothing to say
+
+
+def test_surprises_after_failed_runs_start_from_the_last_good_run(tmp_path):
+    # one ALFRED key failed for 12 days (error), then a parser fix (degraded runs): not good
+    _surprise_run(NOW, tmp_path)
+    for day in range(1, 12):
+        _surprise_run(NOW + timedelta(days=day), tmp_path, status="error")
+    _surprise_run(NOW + timedelta(days=12), tmp_path, status="degraded")
+    _, calls = _surprise_run(NOW + timedelta(days=13), tmp_path)
+    assert calls == [(NOW - timedelta(days=7)).date()]
+
+
+def test_surprise_catch_up_is_capped_and_says_so(tmp_path):
+    from macro_data.daily import SURPRISE_CATCH_UP_DAYS
+
+    _surprise_run(NOW, tmp_path)
+    later = NOW + timedelta(days=SURPRISE_CATCH_UP_DAYS + 30)
+    r, calls = _surprise_run(later, tmp_path)
+    assert calls == [(later - timedelta(days=SURPRISE_CATCH_UP_DAYS)).date()]
+    codes = [f.code for s in r.steps for f in s.findings]
+    assert codes == ["surprise_catch_up_capped"]
+    assert r.status == "ok"  # reported, never degrading: a capped window cannot lock itself
+
+
+def test_surprises_on_a_first_run_reach_back_to_the_cap(tmp_path):
+    # no report yet (the first daily run after the first load): back to the cap, said
+    from macro_data.daily import SURPRISE_CATCH_UP_DAYS
+
+    r, calls = _surprise_run(NOW, tmp_path)
+    assert calls == [(NOW - timedelta(days=SURPRISE_CATCH_UP_DAYS)).date()]
+    assert [f.code for s in r.steps for f in s.findings] == ["surprise_catch_up_capped"]
+
+
+def test_dry_runs_never_count_as_good_runs_for_surprises(tmp_path):
+    _surprise_run(NOW, tmp_path)
+    _surprise_run(NOW + timedelta(days=10), tmp_path, record=False)
+    _, calls = _surprise_run(NOW + timedelta(days=11), tmp_path)
+    assert calls == [(NOW - timedelta(days=7)).date()]
+
+
+def test_surprise_window_never_starts_after_the_usual_seven_days(tmp_path):
+    # a good run "in the future" (clock moved back) never narrows the window
+    _surprise_run(NOW + timedelta(days=5), tmp_path)
+    _, calls = _surprise_run(NOW, tmp_path)
+    assert calls == [(NOW - timedelta(days=7)).date()]
+
+
+def test_surprise_catch_up_days_is_a_parameter(tmp_path):
+    seen = []
+    run_daily(
+        NOW,
+        run_step=lambda s: [StepResult(s)],
+        publish_store=lambda: StepResult("publish store"),
+        surprises=lambda since: seen.append(since) or [],
+        releases=lambda: [],
+        first_print_days=lambda s: set(),
+        sources=(),
+        reports_dir=tmp_path,
+        ntfy_url="",
+        max_surprise_catch_up_days=30,
+    )
+    assert seen == [(NOW - timedelta(days=30)).date()]

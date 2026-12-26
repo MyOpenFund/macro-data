@@ -302,6 +302,27 @@ ROUND = load_catalog(
 )
 
 
+ROUND_TWO = load_catalog(
+    [],
+    generated=[
+        CatalogEntry(
+            series_id="us_gdp_real",
+            title="GDP",
+            area="us",
+            concept="gdp",
+            unit="u",
+            frequency="Q",
+            segments=(
+                Segment("alfred", "GDPC1", date(1997, 1, 1), None),
+                Segment("philly_rtdsm", "ROUTPUT_FIRST", None, None),
+            ),
+            pit_tier="A",
+            first_release_source="philly_rtdsm",
+        )
+    ],
+)
+
+
 def test_first_release_uses_round_source(tmp_path):
     rows = [
         obs("GDPC1", Q3, 100.0, utc(2008, 10, 30, 12, 30), tier="A"),
@@ -362,6 +383,43 @@ def test_first_release_capture_before_its_segment(tmp_path):
     assert [(r["period"], r["value"], r["source_code"]) for r in got] == [
         ("2008Q4", 98.0, "philly_rtdsm")
     ]
+
+
+def test_first_release_never_a_revision_of_a_print_before_its_segment(tmp_path):
+    # Rule 6 of 12-23: the revision source captured live (tier B, a true first print) before its
+    # segment starts; its next value, inside the segment, is a revision, never a first release.
+    # The earlier provider's vintages stop before these periods.
+    q2 = date(2008, 4, 1)
+    rows = [
+        obs("ROUTPUT", q2, 97.0, utc(1996, 11, 1), source="philly_rtdsm"),
+        obs("GDPC1", Q3, 100.0, utc(1996, 11, 29), tier="B"),  # never revised: no first at all
+        obs("GDPC1", Q4, 96.5, utc(1996, 12, 23), tier="B"),
+        obs("GDPC1", Q4, 96.9, utc(1997, 1, 28), tier="B"),  # the revision inside the segment
+        obs("GDPC1", date(2009, 1, 1), 95.0, utc(1997, 1, 28), tier="B"),  # first shown inside
+    ]
+    with make_store(tmp_path, "s", rows, cat=TWO) as store:
+        with pytest.warns(read.FirstReleaseWithheldWarning, match="2 periods "):
+            got = read.first_release(store, "us_gdp_real").to_pylist()
+        assert [(r["period"], r["value"]) for r in got] == [("2008Q2", 97.0), ("2009Q1", 95.0)]
+        # an as-of before the revision: still nothing for 2008Q4
+        with pytest.warns(read.FirstReleaseWithheldWarning, match="2 periods "):
+            early = read.first_release(store, "us_gdp_real", as_of=utc(1997, 1, 1)).to_pylist()
+        assert [r["period"] for r in early] == ["2008Q2"]
+        # vintage_matrix and series_asof are unchanged: rows outside a segment stay out
+        m = read.vintage_matrix(store, "us_gdp_real", date(1996, 1, 1), date(1997, 12, 31))
+        assert m.column_names == ["period", "1996-10-31", "1997-01-27"]  # Chicago days
+
+
+def test_first_release_source_wins_over_a_print_before_the_revision_segment(tmp_path):
+    # the entry's first-release source keeps its own first print of such a period
+    rows = [
+        obs("GDPC1", Q4, 96.5, utc(1996, 12, 23), tier="B"),
+        obs("GDPC1", Q4, 96.9, utc(1997, 1, 28), tier="B"),
+        obs("ROUTPUT_FIRST", Q4, 96.4, utc(1996, 12, 23), source="philly_rtdsm"),
+    ]
+    with make_store(tmp_path, "s", rows, cat=ROUND_TWO) as store:
+        got = read.first_release(store, "us_gdp_real").to_pylist()
+    assert [(r["value"], r["source_code"]) for r in got] == [(96.4, "philly_rtdsm")]
 
 
 def test_first_release_source_stands_beside_a_capture(tmp_path):

@@ -4,7 +4,9 @@ One run per day on the NAS (``MACRO_DATA_DAILY_CRON``, default 06:45 Europe/Pari
 image built from this repo (Dockge recipe in ``deploy/nas``). Every enabled source is fetched,
 built and written to the landing zone; the open-data-store publisher then publishes the macro
 tables (the store stack installs this package, so it knows these contracts: open-data-store#31);
-surprises are recomputed for the releases of the last ``surprise_days`` days and published.
+surprises are recomputed for the releases since ``surprise_days`` days before the last recorded
+``ok`` run (at most ``max_surprise_catch_up_days`` back) and published, so a first value that lands
+late, after a stop or failed runs, still gets its surprise (rule 3 of 2026-12-24).
 
 Verdict:
 - ``error``: an adapter failed (HTTP, missing key, a layout change), a build failed, a batch was
@@ -12,7 +14,9 @@ Verdict:
 - ``degraded``: a first-print round released since the last recorded run (``macro_releases``; at
   least the last 24 hours, at most 7 days back) has no first print in the store on its day, or
   a degrading finding (an unscheduled revision, a vintage-date mismatch…) that the previous
-  report did not already carry (the build re-reads the whole archive every day);
+  report did not already carry (the build re-reads the whole archive every day), or a finding
+  that describes a state of the store (``STATE_CODES``: a value dated before its release, a date
+  correction that matches no row…), every day while it lasts;
 - ``ok`` otherwise.
 
 The report (JSON) goes to ``MACRO_DATA_REPORTS``; ``NTFY_URL`` (optional) is notified on
@@ -64,6 +68,10 @@ DAILY_SOURCES = (
     "cleveland_nowcast",
 )
 SURPRISE_DAYS = 7
+# How far back the surprise window reaches after a stop or a run of failed or degraded days; a
+# first run with no report reaches back as far. Rule 3 of 2026-12-24 (Marc): not in the spec, a
+# chosen limit; past it the run says so (``surprise_catch_up_capped``).
+SURPRISE_CATCH_UP_DAYS = 92
 NTFY_ENV = "NTFY_URL"
 
 
@@ -82,6 +90,7 @@ class DailyReport:
     releases_checked_since: datetime | None = None
     releases_checked_until: datetime | None = None
     announced: bool = False
+    surprises_since: date | None = None
 
     def to_dict(self) -> dict:
         return {
@@ -95,6 +104,7 @@ class DailyReport:
                 self.releases_checked_until.isoformat() if self.releases_checked_until else None
             ),
             "announced": self.announced,
+            "surprises_since": self.surprises_since.isoformat() if self.surprises_since else None,
             "status": self.status,
             "steps": [s.to_dict() for s in self.steps],
             "expected_releases": self.expected_releases,
@@ -118,9 +128,19 @@ def expected_releases(releases: Iterable[Mapping], since: datetime, until: datet
     return [out[k] for k in sorted(out)]
 
 
-# Degrading findings that describe a state (data the store still lacks), not an event: they
-# degrade every run while the state lasts, never silenced by an earlier report.
-STATE_CODES = frozenset({"catalog_not_published", "series_not_in_store"})
+# Degrading findings that describe a state, not an event: they degrade every run while the state
+# lasts, never silenced by an earlier report. ``known_before_release``: a value dated before its
+# release is in the store, and stays there after its date correction is added until a
+# RULE_VERSION bump republishes the rows; ``date_correction_unmatched``: an entry of
+# calendar/date_corrections.toml corrects no row (rule 2 of 2026-12-24).
+STATE_CODES = frozenset(
+    {
+        "catalog_not_published",
+        "series_not_in_store",
+        "known_before_release",
+        "date_correction_unmatched",
+    }
+)
 
 FIRST_PRINT_ROUNDS = {"single", "advance", "preliminary_flash"}
 
@@ -229,6 +249,7 @@ def run_daily(
     reports_dir: Path | str | None = None,
     ntfy_url: str | None = None,
     max_catch_up_days: int = 7,
+    max_surprise_catch_up_days: int = SURPRISE_CATCH_UP_DAYS,
     record: bool = True,
     secrets: Sequence[str] = (),
 ) -> DailyReport:
@@ -238,6 +259,12 @@ def run_daily(
     ntfy always considered.
 
     ``early_dates`` checks the store for values dated before their official release.
+
+    Surprises are computed for the releases since ``surprise_days`` before the last recorded run
+    whose status was ``ok`` (a failed or degraded run may have kept a first value out), and never
+    since later than ``surprise_days`` before now; at most ``max_surprise_catch_up_days`` back,
+    where a run with no ``ok`` run in that window starts and says so (finding
+    ``surprise_catch_up_capped``, report only).
 
     Releases are checked since the last recorded run that read them (at most
     ``max_catch_up_days`` back), so a skipped or failed day is caught up. A degrading finding
@@ -249,6 +276,15 @@ def run_daily(
     report = DailyReport(started_at=now, recorded=record)
     floor = now - timedelta(days=max_catch_up_days)
     anchor, seen = _history(reports_dir, floor)
+    surprise_floor = now - timedelta(days=max_surprise_catch_up_days)
+    last_ok = _last_ok_run(reports_dir, surprise_floor)
+    surprise_start = now - timedelta(days=surprise_days)
+    if last_ok is None:
+        surprise_start = surprise_floor
+    else:
+        surprise_start = max(
+            min(surprise_start, last_ok - timedelta(days=surprise_days)), surprise_floor
+        )
 
     def guarded(name: str, fn, *args):
         try:
@@ -268,7 +304,22 @@ def run_daily(
     published = guarded("publish store", publish_store)
     if published is not None:
         report.steps.append(published)
-    out = guarded("surprises", surprises, (now - timedelta(days=surprise_days)).date())
+    report.surprises_since = surprise_start.date()
+    if last_ok is None:
+        report.steps.append(
+            StepResult(
+                "surprise window",
+                findings=[
+                    Finding(
+                        "surprise_catch_up_capped",
+                        "surprises",
+                        f"no ok run since {surprise_floor.date()}: releases since "
+                        f"{report.surprises_since} only",
+                    )
+                ],
+            )
+        )
+    out = guarded("surprises", surprises, report.surprises_since)
     if out:
         report.steps.extend(out)
         published = guarded("publish store", publish_store)
@@ -341,6 +392,26 @@ def _history(reports_dir, floor: datetime) -> tuple[datetime | None, set]:
         except Exception:  # noqa: BLE001, S112 - a damaged report never stops the run
             continue
     return anchor, seen
+
+
+def _last_ok_run(reports_dir, floor: datetime) -> datetime | None:
+    """The start of the latest recorded run since ``floor`` whose status was ``ok``."""
+    last: datetime | None = None
+    if not reports_dir:
+        return last
+    for path in Path(reports_dir).glob("daily-*.json"):
+        try:
+            doc = json.loads(path.read_text())
+            if not isinstance(doc, dict) or not doc.get("recorded", True):
+                continue
+            if doc.get("status") != "ok":
+                continue
+            started = _aware(doc["started_at"])
+            if started >= floor and (last is None or started > last):
+                last = started
+        except Exception:  # noqa: BLE001, S112 - a damaged report never stops the run
+            continue
+    return last
 
 
 def _aware(text: str) -> datetime:

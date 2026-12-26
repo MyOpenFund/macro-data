@@ -2,6 +2,9 @@
 # replaces it. Read by macro_data.corrections; docs/DATA_ISSUES.md is generated from this file.
 # Found by comparing every source with official calendars and release feeds (December 2026).
 # Add a case only with its evidence. A correction never makes a value known earlier.
+# Published rows are never changed: a case added after its row is published reaches the store
+# only with a RULE_VERSION bump, which republishes the rows; until then reads return the early
+# row and the daily job stays degraded (known_before_release).
 
 [[correction]]
 id = "ecb-hicp-yoy-2003-07-30"

@@ -155,8 +155,10 @@ Every choice the method does not fix is a parameter with a documented default.
 | end-of-day zone, unknown provider | `Etc/GMT+12` | `timing.DEFAULT_TZ`, `tz=` | the latest zone: never early |
 | ALFRED end-of-day zone | `America/Chicago` | `timing.PROVIDER_TZ` | St. Louis dates |
 | FRED-MD vintage time | end of the vintage month, 23:59:59 New York | `build.FREDMD_TZ` | files carry a month only |
+| FRED-MD revised file | its fetch time, but never before 1 s after the end of its month (the time of the regular file it corrects) | `build.REVISED_FILE_DELAY` | rule 7 of 2026-12-23: fetched inside its month, it would sort before the file it corrects |
 | segment divergence | median relative difference 0.005 | `series_asof(divergence_tolerance=)` | units or scale mismatch |
 | tier-C use in reads | refused, `TierCWithheldWarning` counts the periods left out | `allow_tier_c=True` | spec §6.2 |
+| first release before a segment | a period that a provider showed before its own segment starts (a live capture before the switch) has no first release from it: its later values are revisions; `FirstReleaseWithheldWarning` counts them | `read.first_release` | rule 6 of 2026-12-23: no first release rather than a false one |
 | rule version | 1 | `macro_data.RULE_VERSION` | bumped when a rule changes a `known_at` |
 | curve publication | Treasury d 18:00 NY; H.15 d+1 16:30 NY; ECB d+1 TARGET 12:00 Berlin; Bundesbank d+1 13:00 Berlin | `calendar/rules.toml` | spec §17 B1, fact check 2026-12-20 |
 | first year of the Treasury real curve | 2003 | `adapters/treasury.py` `FIRST_YEAR` | earlier years are a 404: not requested |
@@ -170,7 +172,8 @@ Every choice the method does not fix is a parameter with a documented default.
 | AR minimum observations | 3 target observations per parameter | `surprises.MIN_OBS_PER_PARAM` | no saturated fit on a short history |
 | `surprise_std` history | 24 past surprises | `compute_surprises(min_history=)` | spec §16 |
 | nowcast and survey sources | Cleveland Fed (CPI/PCE m/m), GDPNow (GDP), Philadelphia Fed SPF (GDP, quarterly) | `surprises.NOWCAST_FOR`, `SURVEY_FOR` | spec §9 |
-| daily run | 06:45 Europe/Paris; surprises of the last 7 days | `MACRO_DATA_DAILY_CRON`, `daily.SURPRISE_DAYS` | spec §8, §16 |
+| daily run | 06:45 Europe/Paris; surprises of the releases since 7 days before the last recorded `ok` run (never less than the last 7 days) | `MACRO_DATA_DAILY_CRON`, `daily.SURPRISE_DAYS` | spec §8, §16; rule 3 of 2026-12-24: a first value that lands late after a stop or failed days still gets its surprise |
+| surprise catch-up limit | 92 days; a run with no `ok` run in that window (the first run too) starts there and reports `surprise_catch_up_capped` (never degrading) | `daily.SURPRISE_CATCH_UP_DAYS`, `run_daily(max_surprise_catch_up_days=)` | a chosen limit, not in the spec: one quarter covers a quarterly release; a published surprise is never restated, so a wider window adds only missing rows |
 | dump before publishing | `MACRO_DATA_BACKUP_DIR` | `publish --write` | the store's convention |
 | curve capture lag | 7 days | `build_observations(max_capture_lag_days=)` | a point first seen later than this after publication was not observed then: tier C |
 | calendar dating | schedules captured before the event only | `build.calendar_times` | a later capture never re-dates built rows |
@@ -178,7 +181,7 @@ Every choice the method does not fix is a parameter with a documented default.
 | daily release check | first-print rounds only (single, advance, preliminary flash, HICP flash), since the last `--write` run that read the releases, at most 7 days back | `daily.FIRST_PRINT_ROUNDS`, `run_daily(max_catch_up_days=)` | a revision round brings no first print; a skipped day is caught up. A series with a `release_check_exemption` in the packaged catalogue (date and reason) is listed under `exempted_releases`, not missing |
 | daily fetch of ALFRED | a series is fetched when FRED lists a vintage date the archive lacks, during the 2 days after a vintage, and every 30 days | `pipeline.SETTLE_DAYS`, `FULL_FETCH_DAYS` | a date can be listed before its values; FRED can rewrite the past without a new date |
 | repeated answers | recorded without a second copy of the payload | `archive.RawArchive.put` | the record proves what a source served that day |
-| daily degrading findings | only those absent from the `--write` runs of the last 7 days whose outcome reached ntfy (or needed not) | `daily.verdict`, `daily._history` | the build re-reads the whole archive every day |
+| daily degrading findings | only those absent from the `--write` runs of the last 7 days whose outcome reached ntfy (or needed not); a finding that describes a state (`known_before_release`, `date_correction_unmatched`, `series_not_in_store`, `catalog_not_published`) every day while it lasts | `daily.verdict`, `daily._history`, `daily.STATE_CODES` | the build re-reads the whole archive every day; rule 2 of 2026-12-24: an early row stays in the store until a `RULE_VERSION` bump |
 | Eurostat release time | 11:00 Luxembourg from 2005; end of day before; the next day for an entry the feed dates after 11:00 | `calendar/rules.toml`, `adapters/eurostat_releases.py` `_feed_day` | the feed's own hours are wrong before November 2014 |
 | GDP rounds | first values more than 55 days after the quarter are `single` | `surprises._round` | no flash existed before 2003 |
 | weights-only corrigendum | a weights statement within 300 characters of the correction notice | `adapters/eurostat_releases.py` `NOTICE_WINDOW` | Marc's rule 2026-12-20: explicit text and no `rr` on a rate |
@@ -204,7 +207,10 @@ Every choice the method does not fix is a parameter with a documented default.
   archived later reorders history (`verify` reports it).
 - A provider that rewrites past ALFRED history is reported (`provider_history_changed`), never
   applied: published rows stay reproducible.
-- Adding past days to the release calendar changes `known_at` values: bump `RULE_VERSION`.
+- Adding past days to the release calendar changes `known_at` values: bump `RULE_VERSION`. So
+  does adding a case to `calendar/date_corrections.toml` once its row is published: published
+  rows are never changed, so until the bump reads return the early row and the daily job stays
+  degraded (`known_before_release`).
 - `macro_releases` rows from calendars are keyed by the scheduled day: calendars (BLS,
   Eurostat) do not state the reference period, which is in `reference_period` when they do (BEA)
   and `unstated` otherwise.

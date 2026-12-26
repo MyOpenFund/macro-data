@@ -49,6 +49,7 @@ def test_public_api_contract():
     assert issubclass(read.TierCWithheldWarning, UserWarning)
     assert issubclass(read.RuleVersionNotPublished, UserWarning)
     assert issubclass(read.DateCorrectedWarning, UserWarning)
+    assert issubclass(read.FirstReleaseWithheldWarning, UserWarning)
     for name in (
         "MACRO_SERIES",
         "MACRO_OBSERVATIONS",
