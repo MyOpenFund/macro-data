@@ -28,8 +28,21 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -e ".[dev]"
+      # main still reports the released version number: without --force-reinstall pip would
+      # keep the PyPI copy and test 0.5.0 again.
       - run: >-
-          pip install "myopenfund-open-data-store[writer,publisher,reader] @
+          pip install --force-reinstall
+          "myopenfund-open-data-store[writer,publisher,reader] @
           git+https://github.com/MyOpenFund/open-data-store@main"
-      - run: pip show myopenfund-open-data-store
+      # fail unless the store really comes from git, and stays inside the pin (<0.7)
+      - run: |
+          pip freeze | grep -E '^myopenfund-open-data-store @ git\+'
+          python - <<'PY'
+          from importlib.metadata import version
+          from packaging.version import Version
+          v = Version(version("myopenfund-open-data-store"))
+          print("open-data-store", v)
+          assert v < Version("0.7"), f"store main is {v}, outside the pin <0.7"
+          PY
+      - run: pip check
       - run: pytest -q -W error
