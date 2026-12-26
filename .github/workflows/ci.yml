@@ -18,3 +18,18 @@ jobs:
       - run: ruff check src tests && ruff format --check src tests
       - run: pytest -q -W error
       - run: python -m build && twine check dist/*
+  # The next open-data-store (0.6 on its main) before it is released: the pin allows it, so the
+  # suite must pass on it too. Same steps, one Python.
+  store-main:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev]"
+      - run: >-
+          pip install "myopenfund-open-data-store[writer,publisher,reader] @
+          git+https://github.com/MyOpenFund/open-data-store@main"
+      - run: pip show myopenfund-open-data-store
+      - run: pytest -q -W error

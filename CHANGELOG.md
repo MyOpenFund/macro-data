@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **open-data-store 0.6 allowed** (`>=0.4.1,<0.7`): the store stack can move to 0.6.0 without
+  failing at install. The macro contracts are the same in both; CI runs the suite on the
+  released 0.5.0 and on the store's `main`. The image still installs 0.5.0.
 - **Euro-area first published values since 2001**, read in the opening sentence of each Eurostat
   release: `ea_unemployment_rate`, `ea_hicp_yoy`, `ea_gdp_qoq`, and two new series, `ea_ip_mom`
   (industrial production) and `ea_retail_mom` (retail trade), change on the previous month.
