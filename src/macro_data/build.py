@@ -12,8 +12,11 @@ A pure function of the archive, the catalogue, the release-time rules, the relea
   else end of day. A value whose real-time period ends with no successor version was deleted by
   the provider: a ``withdrawn`` row (value null) is emitted the day after.
 - FRED-MD/QD files: ``known_at`` = end of the vintage month, New York (``vintage_month_end``). A
-  revised file for a month already seen is dated at its first fetch (``collected``, ``fetch_time``);
-  when a newer month of its panel is already known then, it is reported and not applied.
+  revised file for a month already seen is dated at its first fetch (``collected``, ``fetch_time``),
+  but never before ``REVISED_FILE_DELAY`` after the end of its month: fetched inside its month it
+  takes that time (``vintage_month_end``), so it always comes after the regular file it corrects
+  (rule 7 of 2026-12-23). When a newer month of its panel is already known then, it is reported
+  and not applied.
   A period missing from a later full vintage is ``withdrawn``.
 - Captured sources (tier B, no vintage dates): a change seen in a capture is dated at the latest
   calendar release time of the series' release between the previous capture and this one; with
@@ -64,6 +67,10 @@ from macro_data.timing import (
 __all__ = ["BuildResult", "Finding", "build_catalog_rows", "build_observations"]
 
 FREDMD_TZ = "America/New_York"
+# A revised (or second) FRED-MD/QD file of month M is dated no earlier than this after the end of
+# M, the time given to M's regular file: it then always outranks the file it corrects. Rule 7 of
+# 2026-12-23 (Marc); changing it re-dates rows, so it needs a RULE_VERSION bump.
+REVISED_FILE_DELAY = timedelta(seconds=1)
 # Archive kinds that carry observations, per source.
 VINTAGE_KINDS = {
     "alfred": ("observations",),
@@ -467,6 +474,9 @@ def _snapshot_versions(
     snaps = []
     dated: list[tuple[str, str, datetime]] = []  # (panel, month, known at) of every vintage file
     repeats: dict[int, tuple[str, str]] = {}  # snapshot index → (panel, month) of a revised file
+    inside_last: dict[
+        tuple[str, str], datetime
+    ] = {}  # last time given to a repeat inside its month
     for fid, pages, tables in groups:  # groups come in fetch order
         fetched = pages[0].fetched_at
         by_month: dict[tuple[str, str | None], list[_Packed]] = defaultdict(list)
@@ -483,8 +493,16 @@ def _snapshot_versions(
                 at = end_of_day(_month_end(label), FREDMD_TZ)
                 known = KnownAt(at, "published", "vintage_month_end")
             else:
-                at = fetched
-                known = KnownAt(fetched, "collected", "fetch_time")
+                after_regular = end_of_day(_month_end(label), FREDMD_TZ) + REVISED_FILE_DELAY
+                if fetched >= after_regular:
+                    at = fetched
+                    known = KnownAt(fetched, "collected", "fetch_time")
+                else:  # fetched inside its month: after the regular file, never before it
+                    at = after_regular
+                    if month in inside_last:  # a later repeat of the month: after the earlier one
+                        at = inside_last[month] + timedelta(microseconds=1)
+                    inside_last[month] = at
+                    known = KnownAt(at, "published", "vintage_month_end")
                 repeats[len(snaps)] = month
             if label is not None:
                 dated.append((*month, at))

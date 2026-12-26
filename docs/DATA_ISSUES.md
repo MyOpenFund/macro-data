@@ -21,7 +21,11 @@ day or month: a revision filed with it moves too, since it cannot be told apart.
 
 `macro-data acceptance` and the daily job compare the first value of each period with the official
 Eurostat release (`known_before_release`), so a new case is reported when it concerns a first
-value. A revision dated too early is not detected.
+value. A revision dated too early is not detected. Published rows are never changed: a case added
+here after its row was published adds the corrected row beside the early one (same value, later
+`known_at`), and the early row stays until a `RULE_VERSION` bump republishes the rows without it.
+Until then `first_release` and reads before the corrected time return the early row, and the daily
+job stays degraded.
 
 42 entries: 23 proven, 19 precaution.
 
