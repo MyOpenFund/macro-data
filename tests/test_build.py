@@ -425,8 +425,28 @@ def test_fredmd_second_copy_inside_its_month_dated_after_the_regular_file(archiv
         build(archive, source="fredmd", now=utc(2027, 1, 15)).table.to_pylist(),
         key=lambda r: r["known_at"],
     )
-    assert [r["value"] for r in got] == [1.0, 1.5]
-    assert got[1]["known_at"] > got[0]["known_at"]
+    month_end = datetime(2026, 12, 1, 4, 59, 59, tzinfo=UTC)
+    assert [(r["value"], r["known_at"], r["known_at_basis"]) for r in got] == [
+        (1.0, month_end, "vintage_month_end"),
+        (1.5, month_end + REVISED_FILE_DELAY, "vintage_month_end"),
+    ]
+
+
+def test_fredmd_two_revised_files_inside_their_month_keep_order_and_basis(archive):
+    # review minor: the second one used to fall to fetch_time through the strict-order rule
+    _md(archive, "2026-11-md.csv", 1.0, utc(2026, 11, 3))
+    _md(archive, "2026-rev-11-md.csv", 1.5, utc(2026, 11, 20))
+    _md(archive, "FRED-MD_2026m11.csv", 1.7, utc(2026, 11, 25))
+    got = sorted(
+        build(archive, source="fredmd", now=utc(2027, 1, 15)).table.to_pylist(),
+        key=lambda r: r["known_at"],
+    )
+    assert [(r["value"], r["known_at_basis"]) for r in got] == [
+        (1.0, "vintage_month_end"),
+        (1.5, "vintage_month_end"),
+        (1.7, "vintage_month_end"),
+    ]
+    assert got[0]["known_at"] < got[1]["known_at"] < got[2]["known_at"]
 
 
 def test_fredmd_late_revised_file_keeps_published_rows(archive):

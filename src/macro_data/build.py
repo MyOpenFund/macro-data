@@ -474,6 +474,9 @@ def _snapshot_versions(
     snaps = []
     dated: list[tuple[str, str, datetime]] = []  # (panel, month, known at) of every vintage file
     repeats: dict[int, tuple[str, str]] = {}  # snapshot index → (panel, month) of a revised file
+    inside_last: dict[
+        tuple[str, str], datetime
+    ] = {}  # last time given to a repeat inside its month
     for fid, pages, tables in groups:  # groups come in fetch order
         fetched = pages[0].fetched_at
         by_month: dict[tuple[str, str | None], list[_Packed]] = defaultdict(list)
@@ -496,6 +499,9 @@ def _snapshot_versions(
                     known = KnownAt(fetched, "collected", "fetch_time")
                 else:  # fetched inside its month: after the regular file, never before it
                     at = after_regular
+                    if month in inside_last:  # a later repeat of the month: after the earlier one
+                        at = inside_last[month] + timedelta(microseconds=1)
+                    inside_last[month] = at
                     known = KnownAt(at, "published", "vintage_month_end")
                 repeats[len(snaps)] = month
             if label is not None:

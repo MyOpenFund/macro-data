@@ -318,8 +318,9 @@ OFFICIAL_RELEASES = {
 def known_before_release(store) -> list[tuple[str, str, str]]:
     """``early_values`` of every pair of ``OFFICIAL_RELEASES`` in the store. A new case is for a
     human to check and to add to ``calendar/date_corrections.toml``; nothing corrects it alone.
-    Once its row is published, the correction reaches the store only with a ``RULE_VERSION``
-    bump (published rows are never changed): until then the early row stays and is reported."""
+    Once its row is published, the correction only adds the corrected row beside it (published
+    rows are never changed): the early row stays, and is reported, until a ``RULE_VERSION`` bump
+    republishes the rows without it."""
     from macro_data import read as rd
 
     out: list[tuple[str, str, str]] = []

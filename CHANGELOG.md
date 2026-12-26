@@ -15,17 +15,21 @@
   daily check use the same rule. Code that turns warnings into errors must filter it.
 - **A revised FRED-MD/QD file comes after the file it corrects.** Fetched inside its own month,
   it is dated 1 s after the end of that month (`build.REVISED_FILE_DELAY`), not at its fetch,
-  which sorted it before the regular file. No published row changes: the archive's only revised
-  files (`2026-rev-08`) were fetched months after August.
+  which sorted it before the regular file. No published row changes: a build of the first-load
+  archive gives the same 1,137,192 `fredmd` rows before and after (its only revised files,
+  `2026-rev-08`, were fetched months after August).
 - **The daily job stays degraded while an early row is in the store.** `known_before_release`
   and `date_correction_unmatched` now degrade every run while they last, not only the first day.
-  A date correction added after its row is published reaches the store only with a
-  `RULE_VERSION` bump (the toml header, `DATA_ISSUES.md` and the README say so).
+  A date correction added after its row is published only adds the corrected row beside the
+  early one; the early row stays until a `RULE_VERSION` bump (the toml header, `DATA_ISSUES.md`
+  and the README say so).
 - **Surprises since the last good run.** The daily job computes surprises for the releases since
-  7 days before the last recorded `ok` run, at most 92 days back (`daily.SURPRISE_CATCH_UP_DAYS`),
-  so a first value that lands after a stop, failed or degraded days still gets its surprise.
-  Without an `ok` run in that window (the first run too) it starts there and reports
-  `surprise_catch_up_capped`, never degrading. The report records `surprises_since`.
+  7 days before the last good run (recorded, `ok`, no step degraded or in error), at most 92 days
+  back (`daily.SURPRISE_CATCH_UP_DAYS`), so a first value that lands after a stop, failed or
+  degraded days still gets its surprise. Without a good run in that window (the first run too) it
+  starts there and reports `surprise_catch_up_capped`, never degrading. A build degraded every day
+  by old findings keeps the window at 92 days: only missing surprises are added. The report
+  records `surprises_since`.
 
 - **The daily job keeps only what is new.** ALFRED: a small request per series lists its vintage
   dates, and its history is fetched only when one is missing from the archive (always during the 2

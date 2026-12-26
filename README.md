@@ -172,8 +172,8 @@ Every choice the method does not fix is a parameter with a documented default.
 | AR minimum observations | 3 target observations per parameter | `surprises.MIN_OBS_PER_PARAM` | no saturated fit on a short history |
 | `surprise_std` history | 24 past surprises | `compute_surprises(min_history=)` | spec §16 |
 | nowcast and survey sources | Cleveland Fed (CPI/PCE m/m), GDPNow (GDP), Philadelphia Fed SPF (GDP, quarterly) | `surprises.NOWCAST_FOR`, `SURVEY_FOR` | spec §9 |
-| daily run | 06:45 Europe/Paris; surprises of the releases since 7 days before the last recorded `ok` run (never less than the last 7 days) | `MACRO_DATA_DAILY_CRON`, `daily.SURPRISE_DAYS` | spec §8, §16; rule 3 of 2026-12-24: a first value that lands late after a stop or failed days still gets its surprise |
-| surprise catch-up limit | 92 days; a run with no `ok` run in that window (the first run too) starts there and reports `surprise_catch_up_capped` (never degrading) | `daily.SURPRISE_CATCH_UP_DAYS`, `run_daily(max_surprise_catch_up_days=)` | a chosen limit, not in the spec: one quarter covers a quarterly release; a published surprise is never restated, so a wider window adds only missing rows |
+| daily run | 06:45 Europe/Paris; surprises of the releases since 7 days before the last good run: recorded, `ok`, no step degraded or in error (never less than the last 7 days) | `MACRO_DATA_DAILY_CRON`, `daily.SURPRISE_DAYS` | spec §8, §16; rule 3 of 2026-12-24: a first value that lands late after a stop, failed or degraded days still gets its surprise |
+| surprise catch-up limit | 92 days; a run with no good run in that window (the first run too) starts there and reports `surprise_catch_up_capped` (never degrading) | `daily.SURPRISE_CATCH_UP_DAYS`, `run_daily(max_surprise_catch_up_days=)` | a chosen limit, not in the spec: one quarter covers a quarterly release; a published surprise is never restated, so a wider window adds only missing rows |
 | dump before publishing | `MACRO_DATA_BACKUP_DIR` | `publish --write` | the store's convention |
 | curve capture lag | 7 days | `build_observations(max_capture_lag_days=)` | a point first seen later than this after publication was not observed then: tier C |
 | calendar dating | schedules captured before the event only | `build.calendar_times` | a later capture never re-dates built rows |
@@ -208,9 +208,10 @@ Every choice the method does not fix is a parameter with a documented default.
 - A provider that rewrites past ALFRED history is reported (`provider_history_changed`), never
   applied: published rows stay reproducible.
 - Adding past days to the release calendar changes `known_at` values: bump `RULE_VERSION`. So
-  does adding a case to `calendar/date_corrections.toml` once its row is published: published
-  rows are never changed, so until the bump reads return the early row and the daily job stays
-  degraded (`known_before_release`).
+  does removing an early row after adding its case to `calendar/date_corrections.toml`:
+  published rows are never changed, so the next build only adds the corrected row beside the
+  early one. Until the bump, `first_release` and reads before the corrected time return the early
+  row, and the daily job stays degraded (`known_before_release`).
 - `macro_releases` rows from calendars are keyed by the scheduled day: calendars (BLS,
   Eurostat) do not state the reference period, which is in `reference_period` when they do (BEA)
   and `unstated` otherwise.

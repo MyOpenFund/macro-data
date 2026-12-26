@@ -614,3 +614,44 @@ def test_surprise_catch_up_days_is_a_parameter(tmp_path):
         max_surprise_catch_up_days=30,
     )
     assert seen == [(NOW - timedelta(days=30)).date()]
+
+
+def test_a_silenced_degraded_run_is_no_good_run_for_surprises(tmp_path):
+    # review finding 2: an unreadable release degrades day 1 only (the same finding is then
+    # silenced, the verdict says ok), but its step stays degraded: no run of those days is good
+    unreadable = Finding("unreadable_release", "eurostat_releases", "fetch f1: unknown wording")
+    calls = []
+
+    def day(n, steps):
+        return run_daily(
+            NOW + timedelta(days=n),
+            run_step=steps,
+            publish_store=lambda: StepResult("publish store"),
+            surprises=lambda since: calls.append(since) or [],
+            releases=lambda: [],
+            first_print_days=lambda s: set(),
+            sources=("eurostat_releases",),
+            reports_dir=tmp_path,
+            ntfy_url="",
+        )
+
+    broken = lambda s: [StepResult("build", "degraded", findings=[unreadable])]  # noqa: E731
+    day(0, lambda s: [StepResult(s)])  # a clean run
+    statuses = [day(n, broken).status for n in range(1, 11)]
+    assert statuses[0] == "degraded" and set(statuses[1:]) == {"ok"}  # the verdict goes quiet
+    calls.clear()
+    day(11, lambda s: [StepResult(s)])  # the parser is fixed: the value lands dated day 0
+    assert calls == [(NOW - timedelta(days=7)).date()]
+
+
+def test_surprise_cap_finding_keeps_one_text(tmp_path):
+    # a state code keeps every run degraded: the capped note repeats, identical day after day
+    from macro_data.daily import SURPRISE_CATCH_UP_DAYS
+
+    texts = set()
+    for n in range(3):
+        r, _ = _surprise_run(NOW + timedelta(days=n), tmp_path, status="degraded")
+        texts |= {
+            f.detail for s in r.steps for f in s.findings if f.code == "surprise_catch_up_capped"
+        }
+    assert texts == {f"no good run in the last {SURPRISE_CATCH_UP_DAYS} days"}

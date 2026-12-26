@@ -216,6 +216,7 @@ _READ_WARNINGS = {
     "TierCWarning": "tier_c",
     "TierCWithheldWarning": "tier_c_withheld",
     "DateCorrectedWarning": "date_corrected",
+    "FirstReleaseWithheldWarning": "first_release_withheld",
     "SegmentDivergence": "segment_divergence",
     "RuleVersionNotPublished": "rule_version_not_published",
 }

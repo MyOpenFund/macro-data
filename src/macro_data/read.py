@@ -395,8 +395,9 @@ def _by_segment(
     """(revision versions, first-release-source versions) known at as_of; a revision version is
     kept only from the provider whose segment covers its vintage date. Tier-C rows are left out;
     ``captures=True`` keeps them, also those captured outside the segment. ``outside=True`` also
-    keeps the revision versions dated outside their segment, marked ``_outside`` (they only tell
-    ``_first_per_period`` that the provider showed the period before)."""
+    keeps the revision versions dated before their segment starts, marked ``_outside`` (they only
+    tell ``_first_per_period`` that the provider showed the period before); a version dated after
+    its segment ends stays out."""
     revision, first_source = [], []
     for seg in _segments(store, series_id):
         for r in _versions(store, seg, as_of):
@@ -408,7 +409,7 @@ def _by_segment(
                 first_source.append(r)
             elif _covers(seg, _day(r)):
                 revision.append(r)
-            elif outside:
+            elif outside and seg["segment_from"] is not None and _day(r) < seg["segment_from"]:
                 revision.append({**r, "_outside": True})
     return revision, first_source
 
@@ -439,8 +440,9 @@ def first_release(store, series_id: str, *, as_of: datetime | None = None) -> pa
     """The first published value of every period (flash when there is one), known at as_of.
 
     The entry's first-release source wins where it has the period, unless the revision source
-    printed it earlier; a period first seen as ``initial_backfill`` or in a tier-C capture has no
-    first release from that source (``TierCWithheldWarning`` counts the latter)."""
+    printed it earlier; a period first seen as ``initial_backfill``, in a tier-C capture or in a
+    version its provider dated before its own segment starts has no first release from that source
+    (``TierCWithheldWarning`` counts the captures, ``FirstReleaseWithheldWarning`` the last)."""
     first, withheld, outside = _first_releases_withheld(store, series_id, as_of)
     _warn_withheld(
         series_id,
@@ -450,7 +452,8 @@ def first_release(store, series_id: str, *, as_of: datetime | None = None) -> pa
     _warn_withheld(
         series_id,
         outside,
-        "first shown by a provider before its segment starts: their first release is not used",
+        "first shown by a provider before its segment starts: its later values are revisions, "
+        "not counted as a first release",
         FirstReleaseWithheldWarning,
     )
     _warn_corrected(series_id, list(first.values()))
@@ -482,7 +485,9 @@ def _first_releases_withheld(
     captured = set(_first_captures([r for r in rows if r["pit_tier"] == "C"]))
     backfilled = {r["valid_date"] for r in rows if r["initial_backfill"]}
     captured -= set(first) | backfilled
-    outside = {r["valid_date"] for r in revision if r.get("_outside")}
+    outside = {
+        r["valid_date"] for r in revision if r.get("_outside") and r["status"] != "withdrawn"
+    }
     return first, captured, outside - set(first) - backfilled - captured
 
 

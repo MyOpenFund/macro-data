@@ -24,7 +24,7 @@ timezone-aware; a naive datetime raises `ValueError`.
 | `TierCWarning` | warning class | the result holds tier-C (latest-only) values |
 | `TierCWithheldWarning` | warning class | the result lacks periods held only as tier C; the message gives their number, never a value (`series_asof` also counts periods captured after `as_of`) |
 | `DateCorrectedWarning` | warning class | the result holds values whose provider date was too early and was corrected; the rows carry `date_correction_id` and `known_at_provider` |
-| `FirstReleaseWithheldWarning` | warning class | `first_release` lacks periods that a provider showed before its own segment starts (a live capture before the euro-area switch): their later values are revisions, never a first print; the message gives their number |
+| `FirstReleaseWithheldWarning` | warning class | `first_release` lacks periods that a provider showed before its own segment starts (a live capture before the euro-area switch): their later values are revisions, never a first print (a version dated after a segment ends stays out, as before); the message gives their number |
 | `RuleVersionNotPublished` | warning class | the catalogue's rule version has no published rows yet: nothing read for that provider series |
 
 Rules: tier-C rows are refused unless `allow_tier_c=True` (then labelled and warned; never for

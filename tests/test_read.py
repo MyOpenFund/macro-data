@@ -410,6 +410,26 @@ def test_first_release_never_a_revision_of_a_print_before_its_segment(tmp_path):
         assert m.column_names == ["period", "1996-10-31", "1997-01-27"]  # Chicago days
 
 
+def test_first_release_after_a_segment_end_and_withdrawn_rows_are_not_counted(tmp_path):
+    # review minor: a version dated after its provider's segment ends is left out as before
+    # (never "shown before its segment starts"), and a period whose only row outside is a
+    # withdrawal is not counted
+    rows = [
+        obs("ROUTPUT", Q3, 100.0, utc(1997, 3, 1), source="philly_rtdsm"),  # after its 1996 end
+        obs("ROUTPUT", date(2008, 4, 1), 97.0, utc(1997, 3, 1), source="philly_rtdsm"),  # only
+        obs("GDPC1", Q3, 100.2, utc(1997, 3, 2)),
+        obs("GDPC1", Q4, None, utc(1996, 12, 23), tier="B", status="withdrawn"),
+        obs("GDPC1", Q4, 98.0, utc(1997, 1, 28)),
+    ]
+    with make_store(tmp_path, "s", rows, cat=TWO) as store, warnings.catch_warnings():
+        warnings.simplefilter("error")
+        got = read.first_release(store, "us_gdp_real").to_pylist()
+    assert [(r["period"], r["value"], r["source_code"]) for r in got] == [
+        ("2008Q3", 100.2, "alfred"),
+        ("2008Q4", 98.0, "alfred"),
+    ]
+
+
 def test_first_release_source_wins_over_a_print_before_the_revision_segment(tmp_path):
     # the entry's first-release source keeps its own first print of such a period
     rows = [

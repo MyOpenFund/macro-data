@@ -4,9 +4,10 @@ One run per day on the NAS (``MACRO_DATA_DAILY_CRON``, default 06:45 Europe/Pari
 image built from this repo (Dockge recipe in ``deploy/nas``). Every enabled source is fetched,
 built and written to the landing zone; the open-data-store publisher then publishes the macro
 tables (the store stack installs this package, so it knows these contracts: open-data-store#31);
-surprises are recomputed for the releases since ``surprise_days`` days before the last recorded
-``ok`` run (at most ``max_surprise_catch_up_days`` back) and published, so a first value that lands
-late, after a stop or failed runs, still gets its surprise (rule 3 of 2026-12-24).
+surprises are recomputed for the releases since ``surprise_days`` days before the last good run
+(no step degraded or in error; at most ``max_surprise_catch_up_days`` back) and published, so a
+first value that lands late, after a stop or failed runs, still gets its surprise (rule 3 of
+2026-12-24).
 
 Verdict:
 - ``error``: an adapter failed (HTTP, missing key, a layout change), a build failed, a batch was
@@ -260,11 +261,13 @@ def run_daily(
 
     ``early_dates`` checks the store for values dated before their official release.
 
-    Surprises are computed for the releases since ``surprise_days`` before the last recorded run
-    whose status was ``ok`` (a failed or degraded run may have kept a first value out), and never
-    since later than ``surprise_days`` before now; at most ``max_surprise_catch_up_days`` back,
-    where a run with no ``ok`` run in that window starts and says so (finding
-    ``surprise_catch_up_capped``, report only).
+    Surprises are computed for the releases since ``surprise_days`` before the last good run
+    (recorded, ``ok``, no step degraded or in error: such a run may have kept a first value out,
+    even when its verdict silenced an old finding), and never since later than ``surprise_days``
+    before now; at most ``max_surprise_catch_up_days`` back, where a run with no good run in that
+    window starts and says so (finding ``surprise_catch_up_capped``, one text, report only). A
+    build degraded every day by historical findings keeps the window at that limit: harmless, a
+    published surprise is never restated.
 
     Releases are checked since the last recorded run that read them (at most
     ``max_catch_up_days`` back), so a skipped or failed day is caught up. A degrading finding
@@ -313,8 +316,7 @@ def run_daily(
                     Finding(
                         "surprise_catch_up_capped",
                         "surprises",
-                        f"no ok run since {surprise_floor.date()}: releases since "
-                        f"{report.surprises_since} only",
+                        f"no good run in the last {max_surprise_catch_up_days} days",
                     )
                 ],
             )
@@ -395,7 +397,9 @@ def _history(reports_dir, floor: datetime) -> tuple[datetime | None, set]:
 
 
 def _last_ok_run(reports_dir, floor: datetime) -> datetime | None:
-    """The start of the latest recorded run since ``floor`` whose status was ``ok``."""
+    """The start of the latest good run since ``floor``: recorded, status ``ok`` and no step
+    degraded or in error. The verdict alone is not enough: a degrading finding already reported
+    is silenced, so a run whose build still cannot read a release says ``ok``."""
     last: datetime | None = None
     if not reports_dir:
         return last
@@ -405,6 +409,8 @@ def _last_ok_run(reports_dir, floor: datetime) -> datetime | None:
             if not isinstance(doc, dict) or not doc.get("recorded", True):
                 continue
             if doc.get("status") != "ok":
+                continue
+            if any(s.get("status") != "ok" for s in doc.get("steps", [])):
                 continue
             started = _aware(doc["started_at"])
             if started >= floor and (last is None or started > last):
