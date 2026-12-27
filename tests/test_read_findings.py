@@ -121,3 +121,10 @@ def test_an_empty_store_has_the_same_columns(tmp_path):
         t = read.releases(store, JAN, FEB)
         assert t.num_rows == 0 and {"event_status", "time_basis"} <= set(t.column_names)
         assert read.calendar_coverage(store).num_rows == 0
+
+
+def test_has_observations_tells_loaded_from_listed(tmp_path):
+    with make_store(tmp_path, "full", [C_ROW]) as store:  # a tier-C row counts
+        assert read.has_observations(store, "us_gdp_real")
+    with make_store(tmp_path, "none", []) as store:
+        assert not read.has_observations(store, "us_gdp_real")

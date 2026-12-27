@@ -66,6 +66,7 @@ __all__ = [
     "collect_findings",
     "date_corrections",
     "first_release",
+    "has_observations",
     "known_at_kind_effective",
     "releases",
     "series_asof",
@@ -538,6 +539,22 @@ def _first_releases_withheld(
     return first, captured, outside - set(first) - backfilled - captured
 
 
+def has_observations(store, series_id: str) -> bool:
+    """Whether the store holds any value of the series, of any tier, whenever known: an empty read
+    of a series it holds is an answer, of one it only lists in its catalogue it is not."""
+    if not store.is_published(MACRO_OBSERVATIONS.table_name):
+        return False
+    return any(
+        store.read_asof(
+            MACRO_OBSERVATIONS.table_name,
+            datetime.now(UTC),
+            filters={"source_code": seg["source_code"], "provider_key": seg["provider_key"]},
+            limit=1,
+        ).num_rows
+        for seg in _segments(store, series_id)
+    )
+
+
 def vintage_matrix(
     store, series_id: str, start: date, end: date, *, as_of: datetime | None = None
 ) -> pa.Table:
@@ -709,9 +726,11 @@ def surprises(
     release_id: str | None = None,
     method: str,
     as_of: datetime,
+    latest_method_version: bool = False,
 ) -> pa.Table:
     """Macro surprises known at as_of: one row per series, reference period, method and
     version, of the highest rule version published (metadata read latest, like the catalogue).
+    ``latest_method_version``: only the rows of the newest version of the method in the store.
     ``series_id`` / ``release_id`` narrow the result (bound parameters)."""
     from macro_data.contracts import MACRO_SURPRISES
 
@@ -724,11 +743,18 @@ def surprises(
     if release_id is not None:
         filters["release_id"] = release_id
     versions = store.read_asof(
-        MACRO_SURPRISES.table_name, datetime.now(UTC), filters=filters, columns=["rule_version"]
-    )["rule_version"].to_pylist()
+        MACRO_SURPRISES.table_name,
+        datetime.now(UTC),
+        filters=filters,
+        columns=["rule_version", "method_version"],
+    ).to_pylist()
     if not versions:
         return MACRO_SURPRISES.schema.empty_table().replace_schema_metadata(METADATA_BASIS)
-    filters["rule_version"] = max(versions)
+    filters["rule_version"] = top = max(v["rule_version"] for v in versions)
+    if latest_method_version:
+        filters["method_version"] = max(
+            v["method_version"] for v in versions if v["rule_version"] == top
+        )
     t = store.read_asof(MACRO_SURPRISES.table_name, as_of, filters=filters)
     rows = sorted(t.to_pylist(), key=lambda r: (r["series_id"], r["valid_date"]))
     out = pa.Table.from_pylist(rows, schema=t.schema)

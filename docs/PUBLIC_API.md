@@ -19,7 +19,8 @@ timezone-aware; a naive datetime raises `ValueError`.
 | `calendar_coverage` | `(store, *, as_of=None)` | one row per calendar: `source_code, release_ids, first_day, last_day, captured_at`; a release not listed is unknown, not absent |
 | `collect_findings` | `()` context manager | inside, the reads of this thread append a `ReadFinding(code, detail)` per warning below to the yielded list instead of warning (safe with threads, unlike `warnings.catch_warnings`) |
 | `catalog` | `(store, *, as_of=None, **filters)` | `macro_series` rows |
-| `surprises` | `(store, *, series_id=None, release_id=None, method, as_of)` | `macro_surprises` rows known at `as_of`, of the highest rule version published; `expectation_flag` marks an expectation to treat with caution (`unstable_fit`): filter on it to drop such rows |
+| `has_observations` | `(store, series_id)` | whether the store holds any value of the series, of any tier (its catalogue can list one not loaded yet) |
+| `surprises` | `(store, *, series_id=None, release_id=None, method, as_of, latest_method_version=False)` | `macro_surprises` rows known at `as_of`, of the highest rule version published; `latest_method_version=True` keeps the newest version of the method; `expectation_flag` marks an expectation to treat with caution (`unstable_fit`): filter on it to drop such rows |
 | `date_corrections` | `(series_id=None)` | the documented corrections of provider dates that came too early: vintage day, `periods` (null = all of the vintage), corrected `known_at`, `certainty` (`proven` or `precaution`), reason, evidence ([list](DATA_ISSUES.md)) |
 | `known_at_kind_effective` | `(basis) -> "published" \| "estimated" \| "collected"` | the spec's three-way kind for a `known_at_basis` (spec §17 S7) |
 | `SegmentDivergence` | warning class | two providers of one series disagree on common periods |
