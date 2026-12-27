@@ -12,7 +12,6 @@ from __future__ import annotations
 import os
 import shlex
 import tempfile
-import warnings
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
@@ -212,14 +211,6 @@ def resolve(
 
 VIEWS = ("asof", "first_release", "vintages")
 _FETCH_KIND = {"alfred": "observations", "ecb_rtd": "history"}  # capture sources: "data"
-_READ_WARNINGS = {
-    "TierCWarning": "tier_c",
-    "TierCWithheldWarning": "tier_c_withheld",
-    "DateCorrectedWarning": "date_corrected",
-    "FirstReleaseWithheldWarning": "first_release_withheld",
-    "SegmentDivergence": "segment_divergence",
-    "RuleVersionNotPublished": "rule_version_not_published",
-}
 
 
 @dataclass(frozen=True)
@@ -273,6 +264,10 @@ def _empty(view: str) -> pa.Table:
 
     if view == "vintages":
         return pa.table({"period": pa.array([], pa.string())})
+    if view == "surprises":
+        from macro_data.contracts import MACRO_SURPRISES
+
+        return MACRO_SURPRISES.schema.empty_table()
     return read._table([])
 
 
@@ -280,19 +275,21 @@ def _read(store, entry, view, as_of, vintages, allow_tier_c) -> tuple[pa.Table, 
     from macro_data import read
 
     res = StepResult("read")
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
+    with read.collect_findings() as said:
         if view == "asof":
             table = read.series_asof(
                 store, entry.series_id, as_of or datetime.now(UTC), allow_tier_c=allow_tier_c
             )
         elif view == "first_release":
             table = read.first_release(store, entry.series_id, as_of=as_of)
+        elif view == "surprises":  # ``live.live_surprises`` only
+            from macro_data.live import _naive_surprises
+
+            table, found = _naive_surprises(store, entry, as_of)
+            res.findings.extend(found)
         else:
             table = read.vintage_matrix(store, entry.series_id, *vintages, as_of=as_of)
-    for w in caught:
-        code = _READ_WARNINGS.get(type(w.message).__name__, "read_warning")
-        res.findings.append(Finding(code, entry.series_id, str(w.message)))
+    res.findings.extend(Finding(f.code, entry.series_id, f.detail) for f in said)
     res.counts = {"rows": table.num_rows}
     return table, res
 
@@ -460,6 +457,13 @@ def _run(
     return table, steps
 
 
+def _run_no_store(entry, meta_result, **kw) -> tuple[pa.Table, list[StepResult]]:
+    """``_run`` in a throwaway store, removed at the end."""
+    with tempfile.TemporaryDirectory(prefix="macro-data-pull-") as tmp:
+        temp = init_local(Path(tmp))
+        return _run(entry, meta_result, temp, backup_dir=None, no_calendar=True, **kw)
+
+
 def pull(
     code: str,
     *,
@@ -537,9 +541,7 @@ def pull(
                 fred_title=(meta or {}).get("title") or entry.title,
             )
     else:
-        with tempfile.TemporaryDirectory(prefix="macro-data-pull-") as tmp:
-            temp = init_local(Path(tmp))
-            table, steps = _run(entry, meta_result, temp, backup_dir=None, no_calendar=True, **kw)
+        table, steps = _run_no_store(entry, meta_result, **kw)
         status = worst(steps)
     return PullResult(
         table=table, series_id=entry.series_id, entry=entry, steps=steps, status=status

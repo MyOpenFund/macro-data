@@ -21,6 +21,12 @@ PIT_TIERS = ("A", "B", "C")
 OBS_STATUSES = ("ok", "provisional", "estimated", "withdrawn")
 REDISTRIBUTION = ("open", "restricted", "excluded")
 FREQUENCIES = ("D", "W", "M", "Q", "S", "A")  # S = semi-annual
+# what "expected" is, in the words to show with a surprise
+SURPRISE_METHOD_NOTES = {
+    "naive": "a simple statistical forecast from the series' own past, not the analysts' consensus",
+    "nowcast": "the last nowcast published before the release (Cleveland Fed, Atlanta Fed GDPNow)",
+    "survey": "the median of the Philadelphia Fed's Survey of Professional Forecasters",
+}
 SURPRISE_METHODS = ("nowcast", "survey", "naive")
 EXPECTATION_FLAGS = ("unstable_fit",)  # the fitted model of a naive expectation diverges
 FETCH_STATUSES = ("ok", "empty", "not_found", "partial", "error")

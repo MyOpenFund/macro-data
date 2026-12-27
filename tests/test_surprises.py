@@ -299,6 +299,20 @@ def test_read_surprises(tmp_path):
     _ = SURVEY_V1
 
 
+def test_read_the_latest_method_version_only(tmp_path):
+    v2 = MethodSpec("naive", 2, {"max_p": 2, "window_years": 5})
+    with make_store(tmp_path, "m", cpi_rows()) as store:
+        res = compute_surprises(store, CAT, series_ids=["us_cpi_sa_index"], methods=[NAIVE_V1, v2])
+    cfg = StoreConfig(data_root=tmp_path / "m", catalog=str(tmp_path / "m.ducklake"))
+    step = publish({MACRO_SURPRISES: res.table}, landing=cfg.landing, run_id="s", write=True)
+    assert step.status == "ok" and publish_pending(cfg, run_id="s2").exit_code == 0
+    kw = {"series_id": "us_cpi_sa_index", "method": "naive", "as_of": datetime.now(UTC)}
+    with Store.open(cfg) as store:
+        every = read.surprises(store, **kw)["method_version"].to_pylist()
+        newest = read.surprises(store, **kw, latest_method_version=True)
+    assert set(every) == {1, 2} and set(newest["method_version"].to_pylist()) == {2}
+
+
 def test_published_surprises_are_never_restated(results):
     from macro_data.surprises import new_rows_only
 

@@ -1,0 +1,70 @@
+# Other words a person would use for a series, beside its id, title and provider key. Searched by
+# macro_data.search; never published (not in the macro_series contract). Each rule adds its words
+# to the series whose id matches the pattern (re.search).
+
+[[rule]]
+id = "_(cpi|pce|hicp|corecpi)(_|$)"
+words = "inflation prices consumer rate"
+[[rule]]
+id = "_(core|corecpi)(_|$)"
+words = "core underlying excluding food energy"
+[[rule]]
+id = "^(us_cpi_(sa|nsa)_index|ea_hicp_yoy|us_pce_price_index)$"
+words = "headline"
+[[rule]]
+id = "_payrolls$"
+words = "jobs employment nfp nonfarm labour labor"
+[[rule]]
+id = "_(unemployment_rate|spf_unemp_h\\d)$"
+words = "jobless unemployment labour labor jobs"
+[[rule]]
+id = "_ahe_"
+words = "wages pay earnings growth labour labor"
+[[rule]]
+id = "_initial_claims$"
+words = "jobless unemployment weekly labour labor"
+[[rule]]
+id = "_(gdp|gdpnow|rgdp)(_|$)"
+words = "gdp growth economy output"
+[[rule]]
+id = "_ip_(index|mom)$"
+words = "industry factory output manufacturing"
+[[rule]]
+id = "_retail_"
+words = "consumption spending consumer sales"
+[[rule]]
+id = "^us_(empire|philly)_general$"
+words = "business confidence factory regional"
+[[rule]]
+id = "^ea_esi$"
+words = "confidence business consumer esi"
+[[rule]]
+id = "^us_ust_real_"
+words = "tips linker government bond rate interest"
+[[rule]]
+id = "^us_(ust_par|h15_cmt)_"
+words = "government bond rate interest treasuries"
+[[rule]]
+id = "^de_bund_"
+words = "germany german bund government bond rate interest"
+[[rule]]
+id = "^ea_yc_"
+words = "government bond rate interest curve"
+[[rule]]
+id = "_(10y|20y|30y)$"
+words = "long"
+[[rule]]
+id = "_(1m|1_5m|2m|3m|4m|6m|1y|2y)$"
+words = "short bill"
+[[rule]]
+id = "_nowcast_|_gdpnow$"
+words = "nowcast forecast estimate"
+[[rule]]
+id = "^us_spf_"
+words = "forecast forecasters professional expectation consensus philadelphia"
+[[rule]]
+id = "^us_"
+words = "us usa united states america american"
+[[rule]]
+id = "^ea_"
+words = "euro area eurozone europe european"

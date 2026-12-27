@@ -38,27 +38,41 @@ from __future__ import annotations
 
 import warnings
 from collections import defaultdict
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from statistics import median
 from zoneinfo import ZoneInfo
 
 import pyarrow as pa
 
-from macro_data.contracts import MACRO_OBSERVATIONS, MACRO_RELEASES, MACRO_SERIES
+from macro_data.contracts import (
+    MACRO_OBSERVATIONS,
+    MACRO_RELEASES,
+    MACRO_SERIES,
+    MACRO_SURPRISES,
+)
 from macro_data.corrections import load_corrections
 from macro_data.timing import DEFAULT_TZ, PROVIDER_TZ
 from macro_data.vocab import ESTIMATED_BASES, KNOWN_AT_BASES
 
 __all__ = [
     "DateCorrectedWarning",
+    "FirstReleaseSourceMissingWarning",
     "FirstReleaseWithheldWarning",
+    "ReadFinding",
     "RuleVersionNotPublished",
     "SegmentDivergence",
     "TierCWarning",
     "TierCWithheldWarning",
+    "calendar_coverage",
     "catalog",
+    "collect_findings",
     "date_corrections",
     "first_release",
+    "holds",
     "known_at_kind_effective",
     "releases",
     "series_asof",
@@ -126,6 +140,52 @@ class DateCorrectedWarning(UserWarning):
 class FirstReleaseWithheldWarning(UserWarning):
     """The result lacks first releases of periods that a provider first showed before its own
     segment starts: its later values are revisions, and the true first print is not used."""
+
+
+class FirstReleaseSourceMissingWarning(UserWarning):
+    """The store has no value of the source that gives the series' first releases: those returned
+    are the first ones of its revision source."""
+
+
+@dataclass(frozen=True)
+class ReadFinding:
+    """Something a read wants said with its result (one of the warnings above)."""
+
+    code: str
+    detail: str
+
+
+FINDING_CODES: dict[type[Warning], str] = {
+    TierCWarning: "tier_c",
+    TierCWithheldWarning: "tier_c_withheld",
+    DateCorrectedWarning: "date_corrected",
+    FirstReleaseWithheldWarning: "first_release_withheld",
+    FirstReleaseSourceMissingWarning: "first_release_source_missing",
+    SegmentDivergence: "segment_divergence",
+    RuleVersionNotPublished: "rule_version_not_published",
+}
+_collector: ContextVar[list[ReadFinding] | None] = ContextVar("macro_data_findings", default=None)
+
+
+@contextmanager
+def collect_findings() -> Iterator[list[ReadFinding]]:
+    """Inside, the reads of this thread (or task) append what they have to say to the yielded list
+    instead of warning. Safe with threads, where ``warnings.catch_warnings`` is not: it swaps a
+    process-wide filter, so a withheld period could go unsaid."""
+    found: list[ReadFinding] = []
+    token = _collector.set(found)
+    try:
+        yield found
+    finally:
+        _collector.reset(token)
+
+
+def _say(message: str, category: type[Warning], stacklevel: int) -> None:
+    found = _collector.get()
+    if found is None:
+        warnings.warn(message, category, stacklevel=stacklevel + 1)
+    else:
+        found.append(ReadFinding(FINDING_CODES[category], message))
 
 
 def known_at_kind_effective(basis: str) -> str:
@@ -205,7 +265,7 @@ def _versions(store, seg: dict, as_of: datetime) -> list[dict]:
         # warn only when older rule versions exist but the catalogue's has no row yet (a
         # provider series never fetched is simply empty)
         if current.num_rows == 0 and older.num_rows > 0:
-            warnings.warn(
+            _say(
                 f"{seg['source_code']}:{seg['provider_key']}: rule_version {seg['rule_version']}"
                 " has no published rows; nothing read",
                 RuleVersionNotPublished,
@@ -227,7 +287,7 @@ def _warn_withheld(
     """Say how many periods a read left out (by default: because only tier-C rows hold them)."""
     if periods:
         n = len(periods)
-        warnings.warn(
+        _say(
             f"{series_id}: {n} period{'s' if n > 1 else ''} withheld, {why}",
             category,
             stacklevel=3,
@@ -237,7 +297,7 @@ def _warn_withheld(
 def _warn_corrected(series_id: str, rows: list[dict]) -> None:
     n = sum(r["date_correction_id"] is not None for r in rows)
     if n:
-        warnings.warn(
+        _say(
             f"{series_id}: {n} value{'s' if n > 1 else ''} with a corrected date (the provider's "
             "was too early); see date_correction_id, read.date_corrections() and "
             "docs/DATA_ISSUES.md",
@@ -331,7 +391,7 @@ def _check_divergence(
         scale = max(abs(a["value"]), abs(b["value"]), 1e-12)
         diffs.append(abs(a["value"] - b["value"]) / scale)
     if diffs and median(diffs) > tolerance:
-        warnings.warn(
+        _say(
             f"segment_divergence: {names[0]} vs {names[1]} differ on {len(diffs)} common periods "
             f"(median relative difference {median(diffs):.4f}); providers are never merged",
             SegmentDivergence,
@@ -370,7 +430,7 @@ def series_asof(
         later_c = [r for r in _versions(store, seg, datetime.now(UTC)) if r["pit_tier"] == "C"]
         extra = [r for d, r in _first_captures(later_c).items() if d not in latest]
         if extra:
-            warnings.warn(
+            _say(
                 f"{series_id}: {len(extra)} tier-C values (latest-only history, earliest capture) "
                 "returned because allow_tier_c=True; not point-in-time",
                 TierCWarning,
@@ -443,7 +503,25 @@ def first_release(store, series_id: str, *, as_of: datetime | None = None) -> pa
     printed it earlier; a period first seen as ``initial_backfill``, in a tier-C capture or in a
     version its provider dated before its own segment starts has no first release from that source
     (``TierCWithheldWarning`` counts the captures, ``FirstReleaseWithheldWarning`` the last)."""
-    first, withheld, outside = _first_releases_withheld(store, series_id, as_of)
+    first, withheld, outside, backfilled = _first_releases_withheld(store, series_id, as_of)
+    own = [s for s in _segments(store, series_id) if s["first_release_only"]]
+    if own and not any(_holds_segment(store, s) for s in own):
+        _say(
+            f"{series_id}: the store has nothing from {own[0]['source_code']}, which gives its "
+            "first published values; these are the first ones of its revision source",
+            FirstReleaseSourceMissingWarning,
+            2,
+        )
+    said = _collector.get()
+    if backfilled and said is not None:  # most series have some: told to who asks, never warned
+        n = len(backfilled)
+        said.append(
+            ReadFinding(
+                "first_release_unknown",
+                f"{series_id}: {n} older period{'s' if n > 1 else ''} left out, already in the "
+                "first version the source gives: their first published value is unknown",
+            )
+        )
     _warn_withheld(
         series_id,
         withheld,
@@ -465,15 +543,16 @@ def _first_releases(
 ) -> tuple[dict[date, dict], set[date]]:
     """(first release per period, periods without one because of a tier-C capture), known at
     as_of. A period also carried as ``initial_backfill`` has none whatever the captures."""
-    first, captured, _ = _first_releases_withheld(store, series_id, as_of)
+    first, captured, *_ = _first_releases_withheld(store, series_id, as_of)
     return first, captured
 
 
 def _first_releases_withheld(
     store, series_id: str, as_of: datetime | None = None
-) -> tuple[dict[date, dict], set[date], set[date]]:
-    """``_first_releases`` and the periods without one because their revision provider showed
-    them before its segment starts (none of these is also counted as captured)."""
+) -> tuple[dict[date, dict], set[date], set[date], set[date]]:
+    """``_first_releases``, the periods without one because their revision provider showed them
+    before its segment starts (none of these is also counted as captured), and those without one
+    because they were already in a first vintage (``initial_backfill``)."""
     as_of = _aware(as_of, "as_of")
     revision, first_source = _by_segment(store, series_id, as_of, captures=True, outside=True)
     first = _first_per_period(revision)
@@ -488,7 +567,43 @@ def _first_releases_withheld(
     outside = {
         r["valid_date"] for r in revision if r.get("_outside") and r["status"] != "withdrawn"
     }
-    return first, captured, outside - set(first) - backfilled - captured
+    return first, captured, outside - set(first) - backfilled - captured, backfilled - set(first)
+
+
+def holds(store, series_id: str, view: str = "asof", *, method: str | None = None) -> bool:
+    """Whether the store can answer for ``view`` of a series, whenever known: then an empty read is
+    an answer; without it (a series only listed in the catalogue, or partly loaded) it is not.
+
+    ``asof``: any value, of any tier. ``first_release``: also a value of its first-release source
+    when it has one (without the Eurostat flash, the ECB's first value would pass for the first
+    one published). ``surprises``: a surprise (of ``method`` when given)."""
+    now = datetime.now(UTC)
+    if view == "surprises":
+        if not store.is_published(MACRO_SURPRISES.table_name):
+            return False
+        filters = {"series_id": series_id} | ({"method": method} if method else {})
+        return (
+            store.read_asof(MACRO_SURPRISES.table_name, now, filters=filters, limit=1).num_rows > 0
+        )
+    if view not in ("asof", "first_release"):
+        raise ValueError(f"view must be asof, first_release or surprises, got {view!r}")
+    if not store.is_published(MACRO_OBSERVATIONS.table_name):
+        return False
+    segments = _segments(store, series_id)
+    if view == "first_release":
+        own = [s for s in segments if s["first_release_only"]]
+        segments = own or segments
+    return any(_holds_segment(store, s) for s in segments)
+
+
+def _holds_segment(store, seg: dict) -> bool:
+    filters = {k: seg[k] for k in ("source_code", "provider_key")}
+    return (
+        store.read_asof(
+            MACRO_OBSERVATIONS.table_name, datetime.now(UTC), filters=filters, limit=1
+        ).num_rows
+        > 0
+    )
 
 
 def vintage_matrix(
@@ -529,24 +644,123 @@ def vintage_matrix(
     return pa.table(cols, schema=pa.schema(fields, metadata=METADATA_BASIS))
 
 
+def _event_columns(t: pa.Table, as_of: datetime) -> pa.Table:
+    """``t`` (``macro_releases`` rows) plus ``event_status`` and ``time_basis``."""
+    from macro_data.build import DATE_ONLY_CALENDARS
+
+    status, basis = [], []
+    for r in t.to_pylist():
+        if r["released_at"] is not None:
+            status.append("released")
+        elif r["scheduled_at"] is not None and r["scheduled_at"] > as_of:
+            status.append("scheduled")
+        else:  # its time has passed and no capture saw it released: moved, or not read since
+            status.append("unconfirmed")
+        basis.append("rule" if r["source_code"] in DATE_ONLY_CALENDARS else "calendar")
+    return t.append_column("event_status", pa.array(status, pa.string())).append_column(
+        "time_basis", pa.array(basis, pa.string())
+    )
+
+
 def releases(
     store,
     start: date,
     end: date,
     *,
     source_code: str | None = None,
+    release_id: str | None = None,
     as_of: datetime | None = None,
 ) -> pa.Table:
-    """Release events with a reference period starting in [start, end], as known at as_of."""
+    """Release events scheduled on a day of ``[start, end]`` (``valid_date``), as known at as_of,
+    of the highest rule version published. Added to the ``macro_releases`` columns:
+    ``event_status`` (``released``; ``scheduled``; ``unconfirmed``: its time has passed and no
+    later capture saw it released) and ``time_basis`` (``calendar``, or ``rule`` when the calendar
+    gives a day only). A release moved to another day keeps a row on its first day: the store
+    records what a calendar said, not that it stopped saying it."""
     as_of = _aware(as_of, "as_of")
+    empty = MACRO_RELEASES.schema.empty_table().replace_schema_metadata(METADATA_BASIS)
     if not store.is_published(MACRO_RELEASES.table_name):
-        return MACRO_RELEASES.schema.empty_table().replace_schema_metadata(METADATA_BASIS)
-    filters = {"source_code": source_code} if source_code else None
-    t = store.read_asof(MACRO_RELEASES.table_name, as_of, filters=filters)
-    rows = [r for r in t.to_pylist() if start <= r["valid_date"] <= end]
+        return _event_columns(empty, as_of)
+    filters = {}
+    if source_code:
+        filters["source_code"] = source_code
+    if release_id:
+        filters["release_id"] = release_id
+    t = store.read_asof(MACRO_RELEASES.table_name, as_of, filters=filters or None)
+    rules = store.read_asof(
+        MACRO_RELEASES.table_name,
+        datetime.now(UTC),
+        filters=filters or None,
+        columns=["source_code", "rule_version"],
+    )
+    top: dict[str, int] = {}
+    for r in rules.to_pylist():
+        top[r["source_code"]] = max(top.get(r["source_code"], 0), r["rule_version"])
+    rows = [
+        r
+        for r in t.to_pylist()
+        if start <= r["valid_date"] <= end and r["rule_version"] == top[r["source_code"]]
+    ]
     rows.sort(key=lambda r: (r["valid_date"], r["release_id"], r["round"]))
     out = pa.Table.from_pylist(rows, schema=t.schema)
-    return out.replace_schema_metadata({**(t.schema.metadata or {}), **METADATA_BASIS})
+    out = out.replace_schema_metadata({**(t.schema.metadata or {}), **METADATA_BASIS})
+    return _event_columns(out, as_of)
+
+
+_COVERAGE_SCHEMA = pa.schema(
+    [
+        ("source_code", pa.string()),
+        ("release_ids", pa.list_(pa.string())),
+        ("first_day", pa.date32()),
+        ("last_day", pa.date32()),
+        ("captured_at", pa.timestamp("us", tz="UTC")),
+    ]
+)
+
+
+def _coverage(rows: list[dict], captured: dict[str, datetime]) -> pa.Table:
+    out = []
+    for code in sorted({r["source_code"] for r in rows}):
+        mine = [r for r in rows if r["source_code"] == code]
+        days = [r["valid_date"] for r in mine]
+        out.append(
+            {
+                "source_code": code,
+                "release_ids": sorted({r["release_id"] for r in mine}),
+                "first_day": min(days),
+                "last_day": max(days),
+                "captured_at": captured.get(code),
+            }
+        )
+    return pa.Table.from_pylist(out, schema=_COVERAGE_SCHEMA)
+
+
+def calendar_coverage(store, *, as_of: datetime | None = None) -> pa.Table:
+    """What the release calendars of the store cover at as_of, one row per calendar: its releases,
+    the first and last day it lists, and when it was last read. A release that is not listed here
+    is unknown, not absent."""
+    from macro_data.contracts import MACRO_FETCH_LOG
+
+    as_of = _aware(as_of, "as_of")
+    if not store.is_published(MACRO_RELEASES.table_name):
+        return _coverage([], {})
+    rows = store.read_asof(
+        MACRO_RELEASES.table_name, as_of, columns=["source_code", "release_id", "valid_date"]
+    ).to_pylist()
+    captured: dict[str, datetime] = {}
+    codes = sorted({r["source_code"] for r in rows})
+    if codes and store.is_published(MACRO_FETCH_LOG.table_name):
+        log = store.read_asof(
+            MACRO_FETCH_LOG.table_name,
+            as_of,
+            filters={"source_code": codes},
+            columns=["source_code", "known_at", "status"],
+        )
+        for r in log.to_pylist():
+            if r["status"] == "ok":
+                have = captured.get(r["source_code"])
+                captured[r["source_code"]] = max(have or r["known_at"], r["known_at"])
+    return _coverage(rows, captured)
 
 
 def catalog(store, *, as_of: datetime | None = None, **filters) -> pa.Table:
@@ -563,12 +777,12 @@ def surprises(
     release_id: str | None = None,
     method: str,
     as_of: datetime,
+    latest_method_version: bool = False,
 ) -> pa.Table:
     """Macro surprises known at as_of: one row per series, reference period, method and
     version, of the highest rule version published (metadata read latest, like the catalogue).
+    ``latest_method_version``: only the rows of the newest version of the method in the store.
     ``series_id`` / ``release_id`` narrow the result (bound parameters)."""
-    from macro_data.contracts import MACRO_SURPRISES
-
     as_of = _aware(as_of, "as_of")
     if not store.is_published(MACRO_SURPRISES.table_name):
         return MACRO_SURPRISES.schema.empty_table().replace_schema_metadata(METADATA_BASIS)
@@ -578,11 +792,18 @@ def surprises(
     if release_id is not None:
         filters["release_id"] = release_id
     versions = store.read_asof(
-        MACRO_SURPRISES.table_name, datetime.now(UTC), filters=filters, columns=["rule_version"]
-    )["rule_version"].to_pylist()
+        MACRO_SURPRISES.table_name,
+        datetime.now(UTC),
+        filters=filters,
+        columns=["rule_version", "method_version"],
+    ).to_pylist()
     if not versions:
         return MACRO_SURPRISES.schema.empty_table().replace_schema_metadata(METADATA_BASIS)
-    filters["rule_version"] = max(versions)
+    filters["rule_version"] = top = max(v["rule_version"] for v in versions)
+    if latest_method_version:
+        filters["method_version"] = max(
+            v["method_version"] for v in versions if v["rule_version"] == top
+        )
     t = store.read_asof(MACRO_SURPRISES.table_name, as_of, filters=filters)
     rows = sorted(t.to_pylist(), key=lambda r: (r["series_id"], r["valid_date"]))
     out = pa.Table.from_pylist(rows, schema=t.schema)
