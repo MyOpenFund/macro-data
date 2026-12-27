@@ -19,7 +19,10 @@ First release. The entries below are the development history, most recent work f
 
 - **open-data-store 0.6 allowed** (`>=0.4.1,<0.7`): the store stack can move to 0.6.0 without
   failing at install. The macro contracts are the same in both; CI runs the suite on the
-  released 0.5.0 and on the store's `main`. The image still installs 0.5.0.
+  released version and on the store's `main`.
+- **The Docker image installs open-data-store 0.6.0** (was 0.5.0). Run it only on a store already on
+  0.6.0: the image publishes everything waiting in `landing/`, and a publisher and a batch of
+  different versions can end in quarantine.
 - **Euro-area first published values since 2001**, read in the opening sentence of each Eurostat
   release: `ea_unemployment_rate`, `ea_hicp_yoy`, `ea_gdp_qoq`, and two new series, `ea_ip_mom`
   (industrial production) and `ea_retail_mom` (retail trade), change on the previous month.
@@ -84,7 +87,7 @@ First release. The entries below are the development history, most recent work f
   made again.
 - Treasury: years before a curve exists (real yields before 2003) are not requested. A 1990-to-today
   load stopped on their 404 before any real yield was fetched.
-- Works with open-data-store 0.5 (`>=0.4.1,<0.6`, was `<0.5`); the Docker image installs 0.5.0.
+- Works with open-data-store 0.5 (`>=0.4.1,<0.6`, was `<0.5`).
 - Euro-area HICP, real GDP, unemployment and sentiment stay on the ECB Real-Time Database until
   2027-12-31 (was 2026-12-31): on the switch to Eurostat captures their history is tier C, which
   reads refuse, so the series would have been empty on 1 January 2027.
