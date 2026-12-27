@@ -20,8 +20,8 @@ __all__ = ["SeriesHit", "search_series", "stored_series"]
 # forecasts and copies of a figure, listed after the figure itself
 _AFTER = frozenset({"survey_forecast", "nowcast", "cross_check"})
 _FILLER = frozenset(
-    "a an and any are data figure for give in latest me number of on or series show "
-    "some that the to what which with".split()
+    "a an and any are is was do have market data figure for give in latest me number of on or series "
+    "show some that the to what which with".split()
 )
 
 
@@ -44,6 +44,9 @@ class SeriesHit:
 
 def _words(text: str) -> set[str]:
     text = re.sub(r"\bu\.\s?s\.(\s?a\.)?", "us", text.lower())
+    text = text.replace("non-farm", "nonfarm").replace("non farm", "nonfarm")
+    text = re.sub(r"\binflation[- ]linked\b", "linker", text)  # a bond, not a price index
+    text = re.sub(r"\b(year[- ](over|on)[- ]year|y/y)\b", "yoy", text)
     out = set()
     for w in re.findall(r"[a-z0-9]+", text):
         if len(w) > 4 and w.endswith("ies"):

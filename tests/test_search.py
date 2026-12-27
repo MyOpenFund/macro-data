@@ -21,6 +21,12 @@ def ids(query, **kw):
         ("U.S. payrolls", {"us_payrolls"}),
         ("eurozone gdp", {"ea_gdp_real", "ea_gdp_qoq", "ea_gdp_yoy"}),
         ("bitcoin", set()),
+        ("PMI", set()),
+        ("non-farm payrolls", {"us_payrolls"}),
+        ("What is the unemployment rate in the euro area", {"ea_unemployment_rate"}),
+        ("3 month treasury bill", {"us_ust_par_3m", "us_h15_cmt_3m"}),
+        ("wage growth", {"us_ahe_private", "us_ahe_production"}),
+        ("headline cpi index", {"us_cpi_sa_index", "us_cpi_nsa_index"}),
     ],
 )
 def test_questions(query, expected):
@@ -34,7 +40,9 @@ def test_published_figures_come_before_forecasts():
         "us_pce_price_index", "us_pce_core_price_index",
     }  # fmt: skip
     assert set(out[:5]) == figures and "us_spf_cpi_h2" in out[5:]
-    assert not [i for i in out if i.startswith("ea_")]
+    assert not [i for i in out if i.startswith("ea_") or "_ust_real_" in i]
+    assert "us_ust_real_10y" in ids("inflation-linked treasury")
+    assert "us_payrolls" in ids("US labor market")
 
 
 def test_every_series_once_and_what_can_be_read_live():

@@ -4,10 +4,13 @@
 
 [[rule]]
 id = "_(cpi|pce|hicp|corecpi)(_|$)"
-words = "inflation prices consumer"
+words = "inflation prices consumer rate"
 [[rule]]
 id = "_(core|corecpi)(_|$)"
 words = "core underlying excluding food energy"
+[[rule]]
+id = "^(us_cpi_(sa|nsa)_index|ea_hicp_yoy|us_pce_price_index)$"
+words = "headline"
 [[rule]]
 id = "_payrolls$"
 words = "jobs employment nfp nonfarm labour labor"
@@ -16,7 +19,7 @@ id = "_(unemployment_rate|spf_unemp_h\\d)$"
 words = "jobless unemployment labour labor jobs"
 [[rule]]
 id = "_ahe_"
-words = "wages pay earnings labour labor"
+words = "wages pay earnings growth labour labor"
 [[rule]]
 id = "_initial_claims$"
 words = "jobless unemployment weekly labour labor"
@@ -31,13 +34,13 @@ id = "_retail_"
 words = "consumption spending consumer sales"
 [[rule]]
 id = "^us_(empire|philly)_general$"
-words = "business confidence factory pmi ism"
+words = "business confidence factory regional"
 [[rule]]
 id = "^ea_esi$"
 words = "confidence business consumer esi"
 [[rule]]
 id = "^us_ust_real_"
-words = "tips inflation-linked government bond rate interest"
+words = "tips linker government bond rate interest"
 [[rule]]
 id = "^us_(ust_par|h15_cmt)_"
 words = "government bond rate interest treasuries"
@@ -52,7 +55,7 @@ id = "_(10y|20y|30y)$"
 words = "long"
 [[rule]]
 id = "_(1m|1_5m|2m|3m|4m|6m|1y|2y)$"
-words = "short"
+words = "short bill"
 [[rule]]
 id = "_nowcast_|_gdpnow$"
 words = "nowcast forecast estimate"

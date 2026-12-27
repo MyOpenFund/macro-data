@@ -12,6 +12,8 @@
 - **`read.releases`**: `release_id`, `event_status` and `time_basis`; only the highest rule version (a
   rule change would have doubled every event). Its documentation said the range was on the
   reference period: it is on the scheduled day. New `read.calendar_coverage`.
+- **`read.first_release` warns when the store lacks the series' own first-release source** (the
+  Eurostat flash): the ECB's first value would pass for the first one published. New `read.holds`.
 
 - **open-data-store 0.6 allowed** (`>=0.4.1,<0.7`): the store stack can move to 0.6.0 without
   failing at install. The macro contracts are the same in both; CI runs the suite on the

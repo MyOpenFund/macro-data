@@ -48,13 +48,19 @@ from zoneinfo import ZoneInfo
 
 import pyarrow as pa
 
-from macro_data.contracts import MACRO_OBSERVATIONS, MACRO_RELEASES, MACRO_SERIES
+from macro_data.contracts import (
+    MACRO_OBSERVATIONS,
+    MACRO_RELEASES,
+    MACRO_SERIES,
+    MACRO_SURPRISES,
+)
 from macro_data.corrections import load_corrections
 from macro_data.timing import DEFAULT_TZ, PROVIDER_TZ
 from macro_data.vocab import ESTIMATED_BASES, KNOWN_AT_BASES
 
 __all__ = [
     "DateCorrectedWarning",
+    "FirstReleaseSourceMissingWarning",
     "FirstReleaseWithheldWarning",
     "ReadFinding",
     "RuleVersionNotPublished",
@@ -66,7 +72,7 @@ __all__ = [
     "collect_findings",
     "date_corrections",
     "first_release",
-    "has_observations",
+    "holds",
     "known_at_kind_effective",
     "releases",
     "series_asof",
@@ -136,6 +142,11 @@ class FirstReleaseWithheldWarning(UserWarning):
     segment starts: its later values are revisions, and the true first print is not used."""
 
 
+class FirstReleaseSourceMissingWarning(UserWarning):
+    """The store has no value of the source that gives the series' first releases: those returned
+    are the first ones of its revision source."""
+
+
 @dataclass(frozen=True)
 class ReadFinding:
     """Something a read wants said with its result (one of the warnings above)."""
@@ -149,6 +160,7 @@ FINDING_CODES: dict[type[Warning], str] = {
     TierCWithheldWarning: "tier_c_withheld",
     DateCorrectedWarning: "date_corrected",
     FirstReleaseWithheldWarning: "first_release_withheld",
+    FirstReleaseSourceMissingWarning: "first_release_source_missing",
     SegmentDivergence: "segment_divergence",
     RuleVersionNotPublished: "rule_version_not_published",
 }
@@ -491,7 +503,25 @@ def first_release(store, series_id: str, *, as_of: datetime | None = None) -> pa
     printed it earlier; a period first seen as ``initial_backfill``, in a tier-C capture or in a
     version its provider dated before its own segment starts has no first release from that source
     (``TierCWithheldWarning`` counts the captures, ``FirstReleaseWithheldWarning`` the last)."""
-    first, withheld, outside = _first_releases_withheld(store, series_id, as_of)
+    first, withheld, outside, backfilled = _first_releases_withheld(store, series_id, as_of)
+    own = [s for s in _segments(store, series_id) if s["first_release_only"]]
+    if own and not any(_holds_segment(store, s) for s in own):
+        _say(
+            f"{series_id}: the store has nothing from {own[0]['source_code']}, which gives its "
+            "first published values; these are the first ones of its revision source",
+            FirstReleaseSourceMissingWarning,
+            2,
+        )
+    said = _collector.get()
+    if backfilled and said is not None:  # most series have some: told to who asks, never warned
+        n = len(backfilled)
+        said.append(
+            ReadFinding(
+                "first_release_unknown",
+                f"{series_id}: {n} older period{'s' if n > 1 else ''} left out, already in the "
+                "first version the source gives: their first published value is unknown",
+            )
+        )
     _warn_withheld(
         series_id,
         withheld,
@@ -513,15 +543,16 @@ def _first_releases(
 ) -> tuple[dict[date, dict], set[date]]:
     """(first release per period, periods without one because of a tier-C capture), known at
     as_of. A period also carried as ``initial_backfill`` has none whatever the captures."""
-    first, captured, _ = _first_releases_withheld(store, series_id, as_of)
+    first, captured, *_ = _first_releases_withheld(store, series_id, as_of)
     return first, captured
 
 
 def _first_releases_withheld(
     store, series_id: str, as_of: datetime | None = None
-) -> tuple[dict[date, dict], set[date], set[date]]:
-    """``_first_releases`` and the periods without one because their revision provider showed
-    them before its segment starts (none of these is also counted as captured)."""
+) -> tuple[dict[date, dict], set[date], set[date], set[date]]:
+    """``_first_releases``, the periods without one because their revision provider showed them
+    before its segment starts (none of these is also counted as captured), and those without one
+    because they were already in a first vintage (``initial_backfill``)."""
     as_of = _aware(as_of, "as_of")
     revision, first_source = _by_segment(store, series_id, as_of, captures=True, outside=True)
     first = _first_per_period(revision)
@@ -536,22 +567,42 @@ def _first_releases_withheld(
     outside = {
         r["valid_date"] for r in revision if r.get("_outside") and r["status"] != "withdrawn"
     }
-    return first, captured, outside - set(first) - backfilled - captured
+    return first, captured, outside - set(first) - backfilled - captured, backfilled - set(first)
 
 
-def has_observations(store, series_id: str) -> bool:
-    """Whether the store holds any value of the series, of any tier, whenever known: an empty read
-    of a series it holds is an answer, of one it only lists in its catalogue it is not."""
+def holds(store, series_id: str, view: str = "asof", *, method: str | None = None) -> bool:
+    """Whether the store can answer for ``view`` of a series, whenever known: then an empty read is
+    an answer; without it (a series only listed in the catalogue, or partly loaded) it is not.
+
+    ``asof``: any value, of any tier. ``first_release``: also a value of its first-release source
+    when it has one (without the Eurostat flash, the ECB's first value would pass for the first
+    one published). ``surprises``: a surprise (of ``method`` when given)."""
+    now = datetime.now(UTC)
+    if view == "surprises":
+        if not store.is_published(MACRO_SURPRISES.table_name):
+            return False
+        filters = {"series_id": series_id} | ({"method": method} if method else {})
+        return (
+            store.read_asof(MACRO_SURPRISES.table_name, now, filters=filters, limit=1).num_rows > 0
+        )
+    if view not in ("asof", "first_release"):
+        raise ValueError(f"view must be asof, first_release or surprises, got {view!r}")
     if not store.is_published(MACRO_OBSERVATIONS.table_name):
         return False
-    return any(
+    segments = _segments(store, series_id)
+    if view == "first_release":
+        own = [s for s in segments if s["first_release_only"]]
+        segments = own or segments
+    return any(_holds_segment(store, s) for s in segments)
+
+
+def _holds_segment(store, seg: dict) -> bool:
+    filters = {k: seg[k] for k in ("source_code", "provider_key")}
+    return (
         store.read_asof(
-            MACRO_OBSERVATIONS.table_name,
-            datetime.now(UTC),
-            filters={"source_code": seg["source_code"], "provider_key": seg["provider_key"]},
-            limit=1,
+            MACRO_OBSERVATIONS.table_name, datetime.now(UTC), filters=filters, limit=1
         ).num_rows
-        for seg in _segments(store, series_id)
+        > 0
     )
 
 
@@ -732,8 +783,6 @@ def surprises(
     version, of the highest rule version published (metadata read latest, like the catalogue).
     ``latest_method_version``: only the rows of the newest version of the method in the store.
     ``series_id`` / ``release_id`` narrow the result (bound parameters)."""
-    from macro_data.contracts import MACRO_SURPRISES
-
     as_of = _aware(as_of, "as_of")
     if not store.is_published(MACRO_SURPRISES.table_name):
         return MACRO_SURPRISES.schema.empty_table().replace_schema_metadata(METADATA_BASIS)

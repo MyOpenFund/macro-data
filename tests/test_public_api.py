@@ -27,7 +27,8 @@ SIGNATURES = {
     read.catalog: "(store, *, as_of: 'datetime | None' = None, **filters) -> 'pa.Table'",
     read.surprises: "(store, *, series_id: 'str | None' = None, release_id: 'str | None' = None, "
     "method: 'str', as_of: 'datetime', latest_method_version: 'bool' = False) -> 'pa.Table'",
-    read.has_observations: "(store, series_id: 'str') -> 'bool'",
+    read.holds: "(store, series_id: 'str', view: 'str' = 'asof', *, method: 'str | None' = None) "
+    "-> 'bool'",
     read.date_corrections: "(series_id: 'str | None' = None) -> 'pa.Table'",
     contracts.contracts: "() -> 'list[Contract]'",
     sources.sources: "() -> 'list[SourceInfo]'",
@@ -70,6 +71,8 @@ def test_public_api_contract():
     assert issubclass(read.RuleVersionNotPublished, UserWarning)
     assert issubclass(read.DateCorrectedWarning, UserWarning)
     assert issubclass(read.FirstReleaseWithheldWarning, UserWarning)
+    assert issubclass(read.FirstReleaseSourceMissingWarning, UserWarning)
+    assert set(vocab.SURPRISE_METHOD_NOTES) == set(vocab.SURPRISE_METHODS)
     for name in (
         "MACRO_SERIES",
         "MACRO_OBSERVATIONS",

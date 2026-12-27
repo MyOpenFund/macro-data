@@ -123,8 +123,42 @@ def test_an_empty_store_has_the_same_columns(tmp_path):
         assert read.calendar_coverage(store).num_rows == 0
 
 
-def test_has_observations_tells_loaded_from_listed(tmp_path):
+def test_holds_tells_loaded_from_listed(tmp_path):
     with make_store(tmp_path, "full", [C_ROW]) as store:  # a tier-C row counts
-        assert read.has_observations(store, "us_gdp_real")
+        assert read.holds(store, "us_gdp_real")
     with make_store(tmp_path, "none", []) as store:
-        assert not read.has_observations(store, "us_gdp_real")
+        assert not read.holds(store, "us_gdp_real")
+
+
+def _hicp(source, key, month, value, known, *, backfill=False):
+    row = obs(key, month, value, known, source=source)
+    return row | {
+        "series_id": "ea_hicp_yoy", "period": month.isoformat()[:7], "frequency": "M",
+        "initial_backfill": backfill,
+    }  # fmt: skip
+
+
+def test_first_releases_without_their_own_source_are_said_and_not_held(tmp_path):
+    from macro_data.catalog import load_catalog
+
+    cat = load_catalog()
+    keys = {s.source_code: s.provider_key for s in cat.entries["ea_hicp_yoy"].segments}
+    jan, feb = date(2024, 1, 1), date(2024, 2, 1)
+    ecb = [
+        _hicp("ecb_rtd", keys["ecb_rtd"], jan, 2.8, utc(2024, 3, 6), backfill=True),
+        _hicp("ecb_rtd", keys["ecb_rtd"], feb, 2.6, utc(2024, 4, 10)),
+    ]
+    with make_store(tmp_path, "ecb", ecb, cat=cat) as store:
+        assert read.holds(store, "ea_hicp_yoy")
+        assert not read.holds(store, "ea_hicp_yoy", "first_release")
+        with read.collect_findings() as said:
+            read.first_release(store, "ea_hicp_yoy")
+        with pytest.warns(read.FirstReleaseSourceMissingWarning):
+            read.first_release(store, "ea_hicp_yoy")
+    codes = {f.code: f.detail for f in said}
+    assert "eurostat_releases" in codes["first_release_source_missing"]
+    assert "1 older period " in codes["first_release_unknown"]
+    flash = _hicp("eurostat_releases", keys["eurostat_releases"], feb, 2.7, utc(2024, 3, 1))
+    with make_store(tmp_path, "both", [*ecb, flash], cat=cat) as store:
+        assert read.holds(store, "ea_hicp_yoy", "first_release")
+        assert not read.holds(store, "ea_hicp_yoy", "surprises", method="naive")

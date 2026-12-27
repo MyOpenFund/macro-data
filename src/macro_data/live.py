@@ -53,7 +53,9 @@ class LiveUnsupported(ValueError):
 class LiveCalendar:
     table: pa.Table  # the columns of ``read.releases``
     coverage: pa.Table  # the columns of ``read.calendar_coverage``
-    missing: dict[str, str]  # calendar not read -> no_contact, unreachable or unreadable
+    missing: dict[
+        str, str
+    ]  # calendar not read -> no_contact, unreachable, unreadable, no_known_event
 
 
 def _check(entry: CatalogEntry, view: str, as_of: datetime | None, now: datetime) -> None:
@@ -205,6 +207,8 @@ def live_calendar(
                 missing[code] = "unreadable"
             else:
                 rows += built.table.to_pylist()
+                if any(f.code == "calendar_no_mapped_event" for f in built.findings):
+                    missing[code] = "no_known_event"  # its titles changed: said, not silent
     now = datetime.now(UTC)
     wanted = [
         r for r in rows if start <= r["valid_date"] <= end and release_id in (None, r["release_id"])

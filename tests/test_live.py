@@ -158,3 +158,14 @@ def test_a_missing_fred_key_is_said_before_any_request(monkeypatch, read_live):
 def test_a_source_that_fails_is_an_error_not_an_empty_answer():
     got = live_series("CPILFESL", transport=router(fail_observations=True))
     assert got.status == "error" and got.table.num_rows == 0
+
+
+def test_a_calendar_whose_titles_changed_is_missing_not_silent():
+    def answer(req):
+        if "bea.gov" in req.url.host:
+            body = (CAL / "bea.ics").read_text().replace("GDP (", "Output (")
+            return httpx.Response(200, text=body.replace("Personal Income", "Household Income"))
+        return httpx.Response(404)
+
+    got = live_calendar(*ALWAYS, transport=httpx.MockTransport(answer))
+    assert got.missing["bea_calendar"] == "no_known_event" and got.coverage.num_rows == 0
