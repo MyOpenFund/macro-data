@@ -74,6 +74,7 @@ def test_default_is_version_2():
     assert dict(NAIVE_V1.params) == {"max_p": 4, "window_years": 10}
 
 
+@pytest.mark.slow
 def test_may_2020_unstable_fit_published_with_its_flag(real):
     for sid, absurd in (("us_payrolls", -100_000), ("us_unemployment_rate", 30)):
         v1, v2 = rows(real, sid, 1), rows(real, sid, 2)
@@ -87,6 +88,7 @@ def test_may_2020_unstable_fit_published_with_its_flag(real):
             assert "flag" not in params(r)
 
 
+@pytest.mark.slow
 def test_unstable_forecasts_never_set_the_scale_of_the_others(real):
     v2 = rows(real, "us_payrolls", 2)
     june = v2["2021-06"]
@@ -109,6 +111,7 @@ def test_surprise_std_is_usable_after_2020(real):
     assert 0.6 < spread(2) < 1.4
 
 
+@pytest.mark.slow
 def test_october_2025_hole_costs_only_its_neighbours(real):
     v1, v2 = rows(real, "us_cpi_core_sa_index", 1), rows(real, "us_cpi_core_sa_index", 2)
     after = [f"2026-{m:02d}" for m in range(1, 9)]
@@ -214,6 +217,7 @@ def _series(tmp_path, name, values, first=date(2012, 1, 1)):
     return make_store(tmp_path, name, data)
 
 
+@pytest.mark.slow
 def test_root_exactly_on_the_limit_is_flagged(tmp_path):
     # a straight line: slope 1, root 1 up to rounding, which must not decide
     with _series(tmp_path, "line", [5 + 0.1 * i for i in range(30)]) as store:
@@ -230,6 +234,7 @@ def test_a_run_since_a_date_publishes_the_rows_of_the_full_run(runs):
     assert len(recent) > 300
 
 
+@pytest.mark.slow
 def test_two_periods_released_together(tmp_path):
     # the later one has no previous period in the vintage before: no row, never a stale lag
     rng = np.random.default_rng(2)
@@ -248,6 +253,7 @@ def test_two_periods_released_together(tmp_path):
     assert "2015-03" in got and "2015-04" not in got
 
 
+@pytest.mark.slow
 def test_weekly_hole(tmp_path):
     rng = np.random.default_rng(4)
     data = []

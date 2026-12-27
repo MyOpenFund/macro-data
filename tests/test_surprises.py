@@ -227,6 +227,7 @@ def rows(res, method, sid="us_cpi_sa_index"):
     return [r for r in res.table.to_pylist() if r["method"] == method and r["series_id"] == sid]
 
 
+@pytest.mark.slow
 def test_mom_actual_within_one_vintage(results):
     base, _ = results
     r = next(x for x in rows(base, "nowcast") if x["reference_period"] == "2011-03")
@@ -236,6 +237,7 @@ def test_mom_actual_within_one_vintage(results):
     assert r["actual"] == pytest.approx(expected)
 
 
+@pytest.mark.slow
 def test_nowcast_previous_business_day(results):
     base, _ = results
     assert {r["expected"] for r in rows(base, "nowcast")} == {0.25}  # never the post-release 9.99
@@ -274,6 +276,7 @@ def test_survey_quarterly_only(results):
     assert gdp[0]["expected"] == pytest.approx(((1.005) ** 4 - 1) * 100)
 
 
+@pytest.mark.slow
 def test_new_params_new_version_old_rows_kept(tmp_path):
     with make_store(tmp_path, "v", cpi_rows()) as store:
         v2 = MethodSpec("naive", 2, {"max_p": 2, "window_years": 5})
@@ -283,6 +286,7 @@ def test_new_params_new_version_old_rows_kept(tmp_path):
     assert res.table.schema == MACRO_SURPRISES.schema
 
 
+@pytest.mark.slow
 def test_read_surprises(tmp_path):
     with make_store(tmp_path, "r", cpi_rows()) as store:
         res = compute_surprises(store, CAT, series_ids=["us_cpi_sa_index"], methods=[NOWCAST_V1])
@@ -315,6 +319,7 @@ def test_params_record_min_history(results):
     assert json.loads(base.table.to_pylist()[0]["params_json"])["min_history"] == 24
 
 
+@pytest.mark.slow
 def test_series_missing_from_store_is_a_finding(tmp_path):
     import dataclasses
 
@@ -351,6 +356,7 @@ def test_missing_data_codes_degrade():
     assert {"catalog_not_published", "series_not_in_store"} <= DEGRADING
 
 
+@pytest.mark.slow
 def test_catalog_unchanged_after_a_store_round_trip(tmp_path):
     from macro_data.cli import catalog_rows_equal
 

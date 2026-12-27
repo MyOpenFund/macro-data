@@ -66,6 +66,7 @@ def codes(res: PullResult) -> list[str]:
     return [f.code for s in res.steps for f in s.findings]
 
 
+@pytest.mark.slow
 def test_pull_no_store_asof():
     res = pull("CPILFESL", as_of=utc(2009, 3, 1), transport=router())
     assert res.status == "ok", [s.to_dict() for s in res.steps]
@@ -75,6 +76,7 @@ def test_pull_no_store_asof():
     assert set(res.table.column_names) >= {"period", "value", "known_at", "pit_tier"}
 
 
+@pytest.mark.slow
 def test_pull_no_store_matches_store_read(tmp_path):
     p = init_local(tmp_path / "home")
     t = router()
@@ -85,6 +87,7 @@ def test_pull_no_store_matches_store_read(tmp_path):
     assert live.table.to_pylist() == direct.to_pylist() == stored.table.to_pylist()
 
 
+@pytest.mark.slow
 def test_pull_adhoc_known_at_end_of_day_chicago():
     res = pull("T10YIE", transport=router())
     assert res.series_id == "xx_fred_t10yie" and res.status == "ok"
@@ -94,12 +97,14 @@ def test_pull_adhoc_known_at_end_of_day_chicago():
         assert local.time() == time(23, 59, 59) and r["known_at_basis"] == "date_end_of_day"
 
 
+@pytest.mark.slow
 def test_pull_curated_by_id_and_by_key_identical():
     a = pull("us_cpi_core_sa_index", transport=router()).table.to_pylist()
     b = pull("cpilfesl", transport=router()).table.to_pylist()
     assert a == b and {r["known_at_basis"] for r in a} == {"release_rule"}
 
 
+@pytest.mark.slow
 def test_pull_views():
     t = router()
     first = pull("CPILFESL", view="first_release", transport=t).table.to_pylist()
@@ -117,6 +122,7 @@ def test_pull_views():
         pull("CPILFESL", view="nope", transport=t)
 
 
+@pytest.mark.slow
 def test_pull_asof_before_first_vintage_empty():
     res = pull("CPILFESL", as_of=utc(1990, 1, 1), transport=router())
     assert res.status == "ok" and res.table.num_rows == 0
@@ -132,6 +138,7 @@ def _snapshot(*dirs: Path) -> dict:
     return out
 
 
+@pytest.mark.slow
 def test_pull_no_store_writes_nothing_outside_tmp(tmp_path, monkeypatch, private_tmp):
     sentinel = tmp_path / "sentinel"
     for n in ("root", "archive", "home", "cwd"):
@@ -152,6 +159,7 @@ def test_pull_no_store_writes_nothing_outside_tmp(tmp_path, monkeypatch, private
     assert set(os.listdir(tempfile.gettempdir())) - tmp_before == set()
 
 
+@pytest.mark.slow
 def test_pull_network_failure_cleans_up(private_tmp):
     tmp_before = set(os.listdir(tempfile.gettempdir()))
     res = pull("CPILFESL", transport=router(fail_observations=True))
@@ -160,6 +168,7 @@ def test_pull_network_failure_cleans_up(private_tmp):
     assert set(os.listdir(tempfile.gettempdir())) - tmp_before == set()
 
 
+@pytest.mark.slow
 def test_pull_write_two_codes_then_repeat(tmp_path):
     p = init_local(tmp_path / "home")
     t = router()
@@ -172,6 +181,7 @@ def test_pull_write_two_codes_then_repeat(tmp_path):
             assert read.series_asof(store, sid, datetime.now(UTC)).num_rows > 0
 
 
+@pytest.mark.slow
 def test_pull_write_uses_environment(tmp_path, monkeypatch):
     p = init_local(tmp_path / "home")
     for line in p.env_lines():
@@ -199,6 +209,7 @@ def _fake_now(monkeypatch, module, at):
     monkeypatch.setattr(module, "datetime", Fixed)
 
 
+@pytest.mark.slow
 def test_pull_capture_source_tier_c_then_b(tmp_path, monkeypatch):
     import macro_data.adapters.sdmx as sdmx
 
@@ -238,6 +249,7 @@ def test_pull_capture_source_tier_c_then_b(tmp_path, monkeypatch):
     assert "tier_c_withheld" not in codes(second)  # returned, so not withheld
 
 
+@pytest.mark.slow
 def test_pull_segment_skipped():
     res = pull("GDPC1", transport=router())
     assert "segment_skipped" in codes(res)
@@ -246,6 +258,7 @@ def test_pull_segment_skipped():
     assert pull("GDPC1", as_of=utc(1990, 6, 1), transport=router()).table.num_rows == 0
 
 
+@pytest.mark.slow
 def test_pull_first_release_source_skipped():
     res = pull("ea_hicp_yoy", transport=router())
     assert res.status != "error", [s.to_dict() for s in res.steps]
@@ -268,6 +281,7 @@ def _treasury_id() -> str:
     )
 
 
+@pytest.mark.slow
 def test_pull_no_key_anywhere(tmp_path, monkeypatch):
     monkeypatch.setenv("FRED_API_KEY", "sekret-key-123")
     p = init_local(tmp_path / "home")
@@ -287,6 +301,7 @@ def private_tmp(tmp_path, monkeypatch):
     return d
 
 
+@pytest.mark.slow
 def test_pull_two_sources_publishes_both(private_tmp):
     res = pull("ea_hicp_yoy", as_of=utc(2026, 11, 1), transport=router())
     assert res.status != "error", [s.to_dict() for s in res.steps]
@@ -298,12 +313,14 @@ def test_pull_two_sources_publishes_both(private_tmp):
     assert sum(v for k, v in publish.counts.items() if "macro_observations" in k) == built
 
 
+@pytest.mark.slow
 def test_pull_no_store_flags_missing_calendar(private_tmp):
     res = pull("CPILFESL", transport=router())
     assert "no_release_calendar" in codes(res) and res.status == "ok"
     assert "no_release_calendar" not in codes(pull("T10YIE", transport=router()))
 
 
+@pytest.mark.slow
 def test_pull_error_table_has_read_columns(private_tmp):
     res = pull("CPILFESL", transport=router(fail_observations=True))
     assert res.status == "error"
@@ -317,6 +334,7 @@ def test_pull_error_table_has_read_columns(private_tmp):
     assert vm.table.column_names == ["period"]
 
 
+@pytest.mark.slow
 def test_pull_write_backup_dir_with_file_catalogue(tmp_path, monkeypatch, private_tmp):
     monkeypatch.setenv("MACRO_DATA_BACKUP_DIR", str(tmp_path / "dumps"))
     p = init_local(tmp_path / "home")
@@ -332,6 +350,7 @@ def test_pull_date_as_of_refused(private_tmp):
         pull("CPILFESL", as_of=datetime(2020, 1, 1), transport=router())
 
 
+@pytest.mark.slow
 def test_pull_build_exception_removes_temp_dir(private_tmp, monkeypatch):
     import macro_data.pipeline as pipeline
 
@@ -344,6 +363,7 @@ def test_pull_build_exception_removes_temp_dir(private_tmp, monkeypatch):
     assert list(private_tmp.iterdir()) == []
 
 
+@pytest.mark.slow
 def test_pull_no_store_reads_user_catalog_never_writes(tmp_path, monkeypatch, private_tmp):
     from macro_data.catalog.user import append_user
     from macro_data.standalone import resolve
@@ -358,6 +378,7 @@ def test_pull_no_store_reads_user_catalog_never_writes(tmp_path, monkeypatch, pr
     assert pull("xx_fred_t10yie", transport=router()).table.num_rows > 0
 
 
+@pytest.mark.slow
 def test_pull_write_reader_lock_fails_before_fetch(tmp_path, private_tmp):
     import subprocess
     import sys

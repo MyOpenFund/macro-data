@@ -125,6 +125,7 @@ def test_asof_hides_later_vintage(tmp_path):
             read.series_asof(store, "us_nothing", utc(2009, 1, 1))
 
 
+@pytest.mark.slow
 def test_truncation_invariance(tmp_path):
     t = utc(2009, 6, 1)
     truncated = [r for r in ROWS if r["known_at"] <= t]
@@ -181,6 +182,7 @@ def test_tier_c_refused_by_default_and_labelled_with_flag(tmp_path):
         assert [(r["period"], r["pit_tier"]) for r in t] == [("2008Q3", "C")]
 
 
+@pytest.mark.slow
 def test_segment_for_old_vintage_and_overlap_unit_mismatch_reported(tmp_path):
     rows = [
         obs("ROUTPUT", Q3, 100.0, utc(1995, 1, 1), source="philly_rtdsm"),
@@ -238,6 +240,7 @@ def _store_with_syncs(tmp_path, name, rows, syncs):
     return Store.open(cfg)
 
 
+@pytest.mark.slow
 def test_rule_bump_across_two_syncs_reads_new_rule_only(tmp_path):
     rows = [
         obs("GDPC1", Q3, 100.0, utc(2026, 1, 10), rule=1),
@@ -323,6 +326,7 @@ ROUND_TWO = load_catalog(
 )
 
 
+@pytest.mark.slow
 def test_first_release_uses_round_source(tmp_path):
     rows = [
         obs("GDPC1", Q3, 100.0, utc(2008, 10, 30, 12, 30), tier="A"),
@@ -367,6 +371,7 @@ def test_first_release_never_a_revision_of_captured_history(tmp_path):
         assert m.column_names == ["period", "2026-12-15"]
 
 
+@pytest.mark.slow
 def test_first_release_capture_before_its_segment(tmp_path):
     # the daily job captures a provider before the day its segment starts
     rows = [
@@ -385,6 +390,7 @@ def test_first_release_capture_before_its_segment(tmp_path):
     ]
 
 
+@pytest.mark.slow
 def test_first_release_never_a_revision_of_a_print_before_its_segment(tmp_path):
     # Rule 6 of 12-23: the revision source captured live (tier B, a true first print) before its
     # segment starts; its next value, inside the segment, is a revision, never a first release.
@@ -410,6 +416,7 @@ def test_first_release_never_a_revision_of_a_print_before_its_segment(tmp_path):
         assert m.column_names == ["period", "1996-10-31", "1997-01-27"]  # Chicago days
 
 
+@pytest.mark.slow
 def test_first_release_after_a_segment_end_and_withdrawn_rows_are_not_counted(tmp_path):
     # review minor: a version dated after its provider's segment ends is left out as before
     # (never "shown before its segment starts"), and a period whose only row outside is a
@@ -430,6 +437,7 @@ def test_first_release_after_a_segment_end_and_withdrawn_rows_are_not_counted(tm
     ]
 
 
+@pytest.mark.slow
 def test_first_release_source_wins_over_a_print_before_the_revision_segment(tmp_path):
     # the entry's first-release source keeps its own first print of such a period
     rows = [
@@ -442,6 +450,7 @@ def test_first_release_source_wins_over_a_print_before_the_revision_segment(tmp_
     assert [(r["value"], r["source_code"]) for r in got] == [(96.4, "philly_rtdsm")]
 
 
+@pytest.mark.slow
 def test_first_release_source_stands_beside_a_capture(tmp_path):
     rows = [
         obs("GDPC1", Q3, 100.0, utc(2008, 11, 14), tier="C"),
@@ -497,6 +506,7 @@ def hicp_rows():
     return vintages + captured
 
 
+@pytest.mark.slow
 def test_hicp_history_survives_new_year_2027(tmp_path):
     with make_store(tmp_path, "s", hicp_rows(), cat=load_catalog()) as store:
         with warnings.catch_warnings():
@@ -507,6 +517,7 @@ def test_hicp_history_survives_new_year_2027(tmp_path):
     assert after == before
 
 
+@pytest.mark.slow
 def test_series_asof_warns_with_the_count_of_withheld_periods(tmp_path):
     with make_store(tmp_path, "s", hicp_rows(), cat=load_catalog()) as store:
         with pytest.warns(read.TierCWithheldWarning, match=r"ea_hicp_yoy: 4 periods"):
@@ -518,6 +529,7 @@ def test_series_asof_warns_with_the_count_of_withheld_periods(tmp_path):
         assert [w.category for w in caught] == [read.TierCWarning]  # returned, not withheld
 
 
+@pytest.mark.slow
 def test_withheld_counts_only_periods_the_result_lacks(tmp_path):
     rows = [
         obs("GDPC1", Q3, 100.0, utc(2026, 11, 2), tier="C"),
@@ -535,6 +547,7 @@ def test_withheld_counts_only_periods_the_result_lacks(tmp_path):
             assert values(read.series_asof(store, "us_gdp_real", utc(2008, 12, 1))) == []
 
 
+@pytest.mark.slow
 def test_first_release_does_not_blame_a_capture_for_backfill(tmp_path):
     # the ECB's first vintage carried these months: no first print, captured or not
     rows = [
@@ -545,6 +558,7 @@ def test_first_release_does_not_blame_a_capture_for_backfill(tmp_path):
             assert values(read.first_release(store, "ea_hicp_yoy")) == []
 
 
+@pytest.mark.slow
 def test_withheld_count_is_what_allow_tier_c_returns(tmp_path):
     rows = [
         obs("GDPC1", Q3, 100.0, utc(2026, 11, 2), tier="C"),
@@ -559,6 +573,7 @@ def test_withheld_count_is_what_allow_tier_c_returns(tmp_path):
         assert values(t) == [("2008Q3", 100.0)]
 
 
+@pytest.mark.slow
 def test_surprises_never_warn_about_captures(tmp_path):
     from macro_data.surprises import compute_surprises
 
@@ -568,6 +583,7 @@ def test_surprises_never_warn_about_captures(tmp_path):
             compute_surprises(store, load_catalog(), series_ids=["ea_hicp_yoy"])
 
 
+@pytest.mark.slow
 def test_first_release_and_matrix_warn_when_withheld(tmp_path):
     rows = [
         obs("GDPC1", Q3, 100.0, utc(2026, 11, 2), tier="C"),
