@@ -20,8 +20,8 @@ __all__ = ["SeriesHit", "search_series", "stored_series"]
 # forecasts and copies of a figure, listed after the figure itself
 _AFTER = frozenset({"survey_forecast", "nowcast", "cross_check"})
 _FILLER = frozenset(
-    "a an and any are is was do have market data figure for give in latest me number of on or series "
-    "show some that the to what which with".split()
+    "a an and any are is was do have market data figure for give in latest me number of on or "
+    "series show some that the to what which with".split()
 )
 
 
