@@ -2,14 +2,15 @@
 
 ## 0.1.0 — 2026-12-27
 
-First release. The entries below are the development history, newest first; an entry that says
+First release. The entries below are the development history, most recent work first; an entry that says
 "was" or "no longer" compares with an earlier commit, never with a published version.
 
 **If you installed macro-data from git before this release**
 
 - A store or an archive written by commit `9169d40` (2026-12-23) or later works as it is: contracts
   (1.0.0) and `RULE_VERSION` (1) are unchanged since.
-- A store made before `macro_releases` lost its `series_ids` column must be made again.
+- A store made before commit `332e4bc` must be made again: contracts changed without a new version
+  (`series_ids` left `macro_releases`; the columns of corrected dates and flags were added).
 - Do not go back to an older commit with an archive this version has written to.
 - Code that turns warnings into errors must filter `FirstReleaseWithheldWarning`,
   `TierCWithheldWarning` and `DateCorrectedWarning`.
