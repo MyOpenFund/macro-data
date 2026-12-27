@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.1.0 — 2026-12-27
+
+First release. The entries below are the development history, most recent work first; an entry that says
+"was" or "no longer" compares with an earlier commit, never with a published version.
+
+**Reading without a store, and for the MCP**
 
 - **Find a series in ordinary words**: `search.search_series("euro area inflation")`, over the
   packaged catalogue or a store's; each hit says whether it can be read without a store.
@@ -14,11 +19,6 @@
   reference period: it is on the scheduled day. New `read.calendar_coverage`.
 - **`read.first_release` warns when the store lacks the series' own first-release source** (the
   Eurostat flash): the ECB's first value would pass for the first one published. New `read.holds`.
-
-## 0.1.0 — 2026-12-27
-
-First release. The entries below are the development history, most recent work first; an entry that says
-"was" or "no longer" compares with an earlier commit, never with a published version.
 
 **If you installed macro-data from git before this release**
 
