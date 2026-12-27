@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **Find a series in ordinary words**: `search.search_series("euro area inflation")`, over the
+  packaged catalogue or a store's; each hit says whether it can be read without a store.
+- **`macro_data.live`**: series, naive surprises and the release calendars without a store, for a
+  caller that must not mislead. What a live read cannot say truthfully is refused with its reason
+  (a past `as_of` on a source of today's values, the first release of a euro-area flash).
+- **`read.collect_findings()`** gives what a read has to say (withheld periods, corrected dates) as a
+  list, per call: capturing Python warnings is not safe with threads. Warnings are unchanged.
+- **`read.releases`**: `release_id`, `event_status` and `time_basis`; only the highest rule version (a
+  rule change would have doubled every event). Its documentation said the range was on the
+  reference period: it is on the scheduled day. New `read.calendar_coverage`.
+
 - **open-data-store 0.6 allowed** (`>=0.4.1,<0.7`): the store stack can move to 0.6.0 without
   failing at install. The macro contracts are the same in both; CI runs the suite on the
   released 0.5.0 and on the store's `main`. The image still installs 0.5.0.

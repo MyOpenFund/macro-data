@@ -38,6 +38,10 @@ from __future__ import annotations
 
 import warnings
 from collections import defaultdict
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from statistics import median
 from zoneinfo import ZoneInfo
@@ -52,11 +56,14 @@ from macro_data.vocab import ESTIMATED_BASES, KNOWN_AT_BASES
 __all__ = [
     "DateCorrectedWarning",
     "FirstReleaseWithheldWarning",
+    "ReadFinding",
     "RuleVersionNotPublished",
     "SegmentDivergence",
     "TierCWarning",
     "TierCWithheldWarning",
+    "calendar_coverage",
     "catalog",
+    "collect_findings",
     "date_corrections",
     "first_release",
     "known_at_kind_effective",
@@ -126,6 +133,46 @@ class DateCorrectedWarning(UserWarning):
 class FirstReleaseWithheldWarning(UserWarning):
     """The result lacks first releases of periods that a provider first showed before its own
     segment starts: its later values are revisions, and the true first print is not used."""
+
+
+@dataclass(frozen=True)
+class ReadFinding:
+    """Something a read wants said with its result (one of the warnings above)."""
+
+    code: str
+    detail: str
+
+
+FINDING_CODES: dict[type[Warning], str] = {
+    TierCWarning: "tier_c",
+    TierCWithheldWarning: "tier_c_withheld",
+    DateCorrectedWarning: "date_corrected",
+    FirstReleaseWithheldWarning: "first_release_withheld",
+    SegmentDivergence: "segment_divergence",
+    RuleVersionNotPublished: "rule_version_not_published",
+}
+_collector: ContextVar[list[ReadFinding] | None] = ContextVar("macro_data_findings", default=None)
+
+
+@contextmanager
+def collect_findings() -> Iterator[list[ReadFinding]]:
+    """Inside, the reads of this thread (or task) append what they have to say to the yielded list
+    instead of warning. Safe with threads, where ``warnings.catch_warnings`` is not: it swaps a
+    process-wide filter, so a withheld period could go unsaid."""
+    found: list[ReadFinding] = []
+    token = _collector.set(found)
+    try:
+        yield found
+    finally:
+        _collector.reset(token)
+
+
+def _say(message: str, category: type[Warning], stacklevel: int) -> None:
+    found = _collector.get()
+    if found is None:
+        warnings.warn(message, category, stacklevel=stacklevel + 1)
+    else:
+        found.append(ReadFinding(FINDING_CODES[category], message))
 
 
 def known_at_kind_effective(basis: str) -> str:
@@ -205,7 +252,7 @@ def _versions(store, seg: dict, as_of: datetime) -> list[dict]:
         # warn only when older rule versions exist but the catalogue's has no row yet (a
         # provider series never fetched is simply empty)
         if current.num_rows == 0 and older.num_rows > 0:
-            warnings.warn(
+            _say(
                 f"{seg['source_code']}:{seg['provider_key']}: rule_version {seg['rule_version']}"
                 " has no published rows; nothing read",
                 RuleVersionNotPublished,
@@ -227,7 +274,7 @@ def _warn_withheld(
     """Say how many periods a read left out (by default: because only tier-C rows hold them)."""
     if periods:
         n = len(periods)
-        warnings.warn(
+        _say(
             f"{series_id}: {n} period{'s' if n > 1 else ''} withheld, {why}",
             category,
             stacklevel=3,
@@ -237,7 +284,7 @@ def _warn_withheld(
 def _warn_corrected(series_id: str, rows: list[dict]) -> None:
     n = sum(r["date_correction_id"] is not None for r in rows)
     if n:
-        warnings.warn(
+        _say(
             f"{series_id}: {n} value{'s' if n > 1 else ''} with a corrected date (the provider's "
             "was too early); see date_correction_id, read.date_corrections() and "
             "docs/DATA_ISSUES.md",
@@ -331,7 +378,7 @@ def _check_divergence(
         scale = max(abs(a["value"]), abs(b["value"]), 1e-12)
         diffs.append(abs(a["value"] - b["value"]) / scale)
     if diffs and median(diffs) > tolerance:
-        warnings.warn(
+        _say(
             f"segment_divergence: {names[0]} vs {names[1]} differ on {len(diffs)} common periods "
             f"(median relative difference {median(diffs):.4f}); providers are never merged",
             SegmentDivergence,
@@ -370,7 +417,7 @@ def series_asof(
         later_c = [r for r in _versions(store, seg, datetime.now(UTC)) if r["pit_tier"] == "C"]
         extra = [r for d, r in _first_captures(later_c).items() if d not in latest]
         if extra:
-            warnings.warn(
+            _say(
                 f"{series_id}: {len(extra)} tier-C values (latest-only history, earliest capture) "
                 "returned because allow_tier_c=True; not point-in-time",
                 TierCWarning,
@@ -529,24 +576,123 @@ def vintage_matrix(
     return pa.table(cols, schema=pa.schema(fields, metadata=METADATA_BASIS))
 
 
+def _event_columns(t: pa.Table, as_of: datetime) -> pa.Table:
+    """``t`` (``macro_releases`` rows) plus ``event_status`` and ``time_basis``."""
+    from macro_data.build import DATE_ONLY_CALENDARS
+
+    status, basis = [], []
+    for r in t.to_pylist():
+        if r["released_at"] is not None:
+            status.append("released")
+        elif r["scheduled_at"] is not None and r["scheduled_at"] > as_of:
+            status.append("scheduled")
+        else:  # its time has passed and no capture saw it released: moved, or not read since
+            status.append("unconfirmed")
+        basis.append("rule" if r["source_code"] in DATE_ONLY_CALENDARS else "calendar")
+    return t.append_column("event_status", pa.array(status, pa.string())).append_column(
+        "time_basis", pa.array(basis, pa.string())
+    )
+
+
 def releases(
     store,
     start: date,
     end: date,
     *,
     source_code: str | None = None,
+    release_id: str | None = None,
     as_of: datetime | None = None,
 ) -> pa.Table:
-    """Release events with a reference period starting in [start, end], as known at as_of."""
+    """Release events scheduled on a day of ``[start, end]`` (``valid_date``), as known at as_of,
+    of the highest rule version published. Added to the ``macro_releases`` columns:
+    ``event_status`` (``released``; ``scheduled``; ``unconfirmed``: its time has passed and no
+    later capture saw it released) and ``time_basis`` (``calendar``, or ``rule`` when the calendar
+    gives a day only). A release moved to another day keeps a row on its first day: the store
+    records what a calendar said, not that it stopped saying it."""
     as_of = _aware(as_of, "as_of")
+    empty = MACRO_RELEASES.schema.empty_table().replace_schema_metadata(METADATA_BASIS)
     if not store.is_published(MACRO_RELEASES.table_name):
-        return MACRO_RELEASES.schema.empty_table().replace_schema_metadata(METADATA_BASIS)
-    filters = {"source_code": source_code} if source_code else None
-    t = store.read_asof(MACRO_RELEASES.table_name, as_of, filters=filters)
-    rows = [r for r in t.to_pylist() if start <= r["valid_date"] <= end]
+        return _event_columns(empty, as_of)
+    filters = {}
+    if source_code:
+        filters["source_code"] = source_code
+    if release_id:
+        filters["release_id"] = release_id
+    t = store.read_asof(MACRO_RELEASES.table_name, as_of, filters=filters or None)
+    rules = store.read_asof(
+        MACRO_RELEASES.table_name,
+        datetime.now(UTC),
+        filters=filters or None,
+        columns=["source_code", "rule_version"],
+    )
+    top: dict[str, int] = {}
+    for r in rules.to_pylist():
+        top[r["source_code"]] = max(top.get(r["source_code"], 0), r["rule_version"])
+    rows = [
+        r
+        for r in t.to_pylist()
+        if start <= r["valid_date"] <= end and r["rule_version"] == top[r["source_code"]]
+    ]
     rows.sort(key=lambda r: (r["valid_date"], r["release_id"], r["round"]))
     out = pa.Table.from_pylist(rows, schema=t.schema)
-    return out.replace_schema_metadata({**(t.schema.metadata or {}), **METADATA_BASIS})
+    out = out.replace_schema_metadata({**(t.schema.metadata or {}), **METADATA_BASIS})
+    return _event_columns(out, as_of)
+
+
+_COVERAGE_SCHEMA = pa.schema(
+    [
+        ("source_code", pa.string()),
+        ("release_ids", pa.list_(pa.string())),
+        ("first_day", pa.date32()),
+        ("last_day", pa.date32()),
+        ("captured_at", pa.timestamp("us", tz="UTC")),
+    ]
+)
+
+
+def _coverage(rows: list[dict], captured: dict[str, datetime]) -> pa.Table:
+    out = []
+    for code in sorted({r["source_code"] for r in rows}):
+        mine = [r for r in rows if r["source_code"] == code]
+        days = [r["valid_date"] for r in mine]
+        out.append(
+            {
+                "source_code": code,
+                "release_ids": sorted({r["release_id"] for r in mine}),
+                "first_day": min(days),
+                "last_day": max(days),
+                "captured_at": captured.get(code),
+            }
+        )
+    return pa.Table.from_pylist(out, schema=_COVERAGE_SCHEMA)
+
+
+def calendar_coverage(store, *, as_of: datetime | None = None) -> pa.Table:
+    """What the release calendars of the store cover at as_of, one row per calendar: its releases,
+    the first and last day it lists, and when it was last read. A release that is not listed here
+    is unknown, not absent."""
+    from macro_data.contracts import MACRO_FETCH_LOG
+
+    as_of = _aware(as_of, "as_of")
+    if not store.is_published(MACRO_RELEASES.table_name):
+        return _coverage([], {})
+    rows = store.read_asof(
+        MACRO_RELEASES.table_name, as_of, columns=["source_code", "release_id", "valid_date"]
+    ).to_pylist()
+    captured: dict[str, datetime] = {}
+    codes = sorted({r["source_code"] for r in rows})
+    if codes and store.is_published(MACRO_FETCH_LOG.table_name):
+        log = store.read_asof(
+            MACRO_FETCH_LOG.table_name,
+            as_of,
+            filters={"source_code": codes},
+            columns=["source_code", "known_at", "status"],
+        )
+        for r in log.to_pylist():
+            if r["status"] == "ok":
+                have = captured.get(r["source_code"])
+                captured[r["source_code"]] = max(have or r["known_at"], r["known_at"])
+    return _coverage(rows, captured)
 
 
 def catalog(store, *, as_of: datetime | None = None, **filters) -> pa.Table:
