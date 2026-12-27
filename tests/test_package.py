@@ -15,7 +15,7 @@ CLEVELAND_CITATION = (
 
 
 def test_version_and_rule_version():
-    assert macro_data.__version__ == "0.1.0.dev0"
+    assert macro_data.__version__ == "0.1.0"
     assert isinstance(macro_data.RULE_VERSION, int) and macro_data.RULE_VERSION >= 1
 
 
