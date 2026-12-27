@@ -6,9 +6,9 @@ providers and central banks, keeps every raw answer in an immutable archive, bui
 vintage with the time each value became known (`known_at`), and writes look-ahead-free batches
 into [open-data-store](https://github.com/MyOpenFund/open-data-store).
 
-Status: under construction (chantier 1). Nothing is released yet.
+Status: alpha. The first release is 0.1.0; a 0.x minor version may break ([changelog](https://github.com/MyOpenFund/macro-data/blob/main/CHANGELOG.md)).
 
-**Before using a series, read [the known data issues](docs/DATA_ISSUES.md)**: dates corrected
+**Before using a series, read [the known data issues](https://github.com/MyOpenFund/macro-data/blob/main/docs/DATA_ISSUES.md)**: dates corrected
 because the provider dated a value before its publication, and the limits of some histories.
 
 ## Principles
@@ -29,7 +29,7 @@ You need Python 3.11+ and, for US series, a free FRED key
 (https://fred.stlouisfed.org/docs/api/api_key.html). No other MyOpenFund brick is needed.
 
 ```
-pip install myopenfund-macro-data      # until the first release: pip install git+https://github.com/MyOpenFund/macro-data
+pip install myopenfund-macro-data
 export FRED_API_KEY=...                # never written to any file by macro-data
 ```
 
@@ -242,7 +242,8 @@ The `release` workflow publishes `myopenfund-macro-data` to PyPI by trusted publ
 `vX.Y.Z`, or Actions -> release -> Run workflow with target `pypi`, or `testpypi` for a
 rehearsal) once the `pypi` environment's reviewer approves. Before the first release, PyPI needs a
 pending trusted publisher for this repository, workflow `release.yml` and environment `pypi`, and
-the repository needs the `pypi` and `testpypi` environments.
+the repository needs the `pypi` environment with a required reviewer (and `testpypi`, the same way,
+for a rehearsal): the build stops while the target environment has none.
 
 1. Set the version in `src/macro_data/__init__.py` and the `CHANGELOG.md` entry, on a branch,
    through a pull request.

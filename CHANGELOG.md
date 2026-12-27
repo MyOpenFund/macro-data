@@ -1,6 +1,20 @@
 # Changelog
 
-## Unreleased
+## 0.1.0 — 2026-12-27
+
+First release. The entries below are the development history, newest first; an entry that says
+"was" or "no longer" compares with an earlier commit, never with a published version.
+
+**If you installed macro-data from git before this release**
+
+- A store or an archive written by commit `9169d40` (2026-12-23) or later works as it is: contracts
+  (1.0.0) and `RULE_VERSION` (1) are unchanged since.
+- A store made before `macro_releases` lost its `series_ids` column must be made again.
+- Do not go back to an older commit with an archive this version has written to.
+- Code that turns warnings into errors must filter `FirstReleaseWithheldWarning`,
+  `TierCWithheldWarning` and `DateCorrectedWarning`.
+- `known_before_release` and `date_correction_unmatched` now keep the daily job degraded (exit 3)
+  every day while they last.
 
 - **open-data-store 0.6 allowed** (`>=0.4.1,<0.7`): the store stack can move to 0.6.0 without
   failing at install. The macro contracts are the same in both; CI runs the suite on the
