@@ -541,7 +541,10 @@ def test_first_release_does_not_blame_a_capture_for_backfill(tmp_path):
         {**r, "initial_backfill": True} if r["source_code"] == "ecb_rtd" else r for r in hicp_rows()
     ]
     with make_store(tmp_path, "s", rows, cat=load_catalog()) as store:
-        with pytest.warns(read.TierCWithheldWarning, match="1 period "):  # November: capture only
+        with (
+            pytest.warns(read.FirstReleaseSourceMissingWarning),  # no Eurostat flash in this store
+            pytest.warns(read.TierCWithheldWarning, match="1 period "),  # November: capture only
+        ):
             assert values(read.first_release(store, "ea_hicp_yoy")) == []
 
 
