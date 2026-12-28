@@ -8,6 +8,7 @@ from macro_data.standalone import LocalProfile, approve_all, init_local
 LAYOUT = ("archive", "store", "catalog.ducklake", "user_catalog.toml", "macro-data.env")
 
 
+@pytest.mark.slow
 def test_init_fresh(tmp_path):
     home = tmp_path / "macro"
     p = init_local(home)
@@ -22,6 +23,7 @@ def test_init_fresh(tmp_path):
         pass
 
 
+@pytest.mark.slow
 def test_approve_all_counts_fresh_store(tmp_path):
     from open_data_store.config import StoreConfig
 

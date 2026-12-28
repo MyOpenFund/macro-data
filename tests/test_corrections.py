@@ -79,6 +79,7 @@ def test_corrected_times(sid, day, at):
     assert [c.known_at for c in ALL if sid in c.series_ids and c.vintage_day == day] == [at]
 
 
+@pytest.mark.docs
 def test_docs_in_step():
     page = Path(__file__).parents[1] / "docs" / "DATA_ISSUES.md"
     assert page.read_text() == mc.render_data_issues(), "python -m macro_data.corrections > docs/…"

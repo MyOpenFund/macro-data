@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 import macro_data
 
 README = Path(__file__).resolve().parents[1] / "README.md"
@@ -19,6 +21,7 @@ def test_version_and_rule_version():
     assert isinstance(macro_data.RULE_VERSION, int) and macro_data.RULE_VERSION >= 1
 
 
+@pytest.mark.docs
 def test_readme_notices():
     text = " ".join(README.read_text(encoding="utf-8").split())
     assert FRED_NOTICE in text

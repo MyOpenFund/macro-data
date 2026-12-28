@@ -135,6 +135,7 @@ def rows_for(res, period):
     )
 
 
+@pytest.mark.slow
 def test_unchanged_value_not_reemitted(archive):
     alfred_fetch(
         archive,

@@ -165,6 +165,7 @@ def test_pull_cli_locked_store(monkeypatch, tmp_path, capsys):
     assert p.store_config.catalog in err and "Traceback" not in err
 
 
+@pytest.mark.slow
 def test_pull_cli_future_and_ancient_as_of(monkeypatch, capsys):
     _with_router(monkeypatch)
     assert main(["pull", "CPILFESL"]) == 0

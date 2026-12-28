@@ -4,6 +4,7 @@ import pytest
 from macro_data.models.ar import ArFit, fit_ar, forecast_one
 
 
+@pytest.mark.slow
 def test_ar1_recovered():
     rng = np.random.default_rng(7)
     y = np.zeros(400)

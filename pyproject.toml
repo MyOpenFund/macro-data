@@ -32,7 +32,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "ruff==0.17.3", "build", "twine"]
+dev = ["pytest>=8", "pytest-xdist>=3.9", "ruff==0.17.3", "build", "twine"]
 
 [project.scripts]
 macro-data = "macro_data.cli:main"
@@ -51,7 +51,11 @@ packages = ["src/macro_data"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-markers = ["live: calls a real provider; skipped unless MACRO_DATA_LIVE=1"]
+markers = [
+  "live: calls a real provider; skipped unless MACRO_DATA_LIVE=1",
+  "slow: over 2 s on CI; run by default, skipped on draft pull requests",
+  "docs: reads README, CHANGELOG or docs/; the only tests a docs-only pull request runs",
+]
 
 [tool.ruff]
 line-length = 100
