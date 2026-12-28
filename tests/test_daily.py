@@ -507,6 +507,62 @@ def test_unmatched_date_correction_degrades_every_day(tmp_path):
         assert _quiet(NOW + timedelta(days=day), tmp_path, steps=steps).status == "degraded"
 
 
+def _ntfy_text(report):
+    sent = []
+
+    def handler(req):
+        sent.append(req.content.decode())
+        return httpx.Response(200)
+
+    assert notify(report, "https://ntfy.example/t", transport=httpx.MockTransport(handler))
+    return sent[0]
+
+
+def test_ntfy_names_a_new_problem_under_a_lasting_alarm(tmp_path):
+    held = [Finding("held_back_future", "fred_md", f"S{i}") for i in range(6)]
+    early = [Finding("known_before_release", "ea_hicp_yoy", f"2026-0{i}") for i in (1, 2)]
+    new = Finding("provider_history_changed", "DGS10", "2020-01-02")
+
+    def day(n, *extra):
+        steps = [
+            StepResult("build", "degraded" if extra else "ok", findings=[*held, *extra]),
+            StepResult("known before release", "degraded", findings=early),
+        ]
+        r = _quiet(NOW + timedelta(days=n), tmp_path, steps=lambda s: steps)
+        assert r.status == "degraded"
+        return _ntfy_text(r)
+
+    first, second = day(0), day(1, new)
+    assert "findings known_before_release (2), held_back_future (6)" in first
+    assert (
+        "findings provider_history_changed (1), known_before_release (2), held_back_future (6)"
+        in second
+    )
+
+
+def test_ntfy_order_and_room():
+    info = [Finding(f"info_{i}", "", "") for i in range(6)]
+    # a degrading code in an ok step does not degrade the run: informational here too
+    ok = StepResult("calendar", "ok", findings=[Finding("calendar_time_refused", "", ""), *info])
+    state = StepResult("s", "degraded", findings=[Finding("series_not_in_store", "a", "")])
+    event = StepResult("b", "degraded", findings=[info[0], Finding("unknown_series", "x", "")])
+    # degraded without a degrading code (the publisher's exit 3): its findings are the cause
+    refused = StepResult("p", "degraded", findings=[Finding("batch_refused", "c", "")])
+    failed = StepResult("f", "error", findings=[Finding("fetch_failed", "k", "")])
+    r = run(steps={"alfred": ok}, prints={})
+    r.steps = [ok, state, event, refused, failed]
+    r.status = "error"
+    assert _ntfy_text(r).endswith(
+        "findings fetch_failed (1), unknown_series (1), batch_refused (1), "
+        "series_not_in_store (1), calendar_time_refused (1)"
+    )
+    # no room is made by dropping a problem
+    many = [Finding(f"broken_{i}", "", "") for i in range(7)]
+    r.steps = [ok, StepResult("f", "error", findings=many)]
+    text = _ntfy_text(r)
+    assert all(f.code in text for f in many) and "info_" not in text
+
+
 def test_state_codes_are_degrading_codes():
     from macro_data.daily import STATE_CODES
     from macro_data.pipeline import DEGRADING

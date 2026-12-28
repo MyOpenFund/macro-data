@@ -211,15 +211,43 @@ def write_report(report: DailyReport, reports_dir: Path | str | None) -> Path | 
     return path
 
 
+NTFY_CODES = 5  # informational codes fill the ntfy text up to this many; problems are all named
+
+
+def _ntfy_findings(steps: Sequence[StepResult]) -> str:
+    """Finding codes with their counts, by what they say about the run: errors, degrading
+    events, lasting states (``STATE_CODES``), then informational codes while there is room. The
+    split follows ``verdict``, so a new problem changes the text under a lasting alarm."""
+    rank: dict[str, int] = {}
+    count: dict[str, int] = {}
+    for s in steps:
+        # degraded for another reason (the publisher's exit 3…): its findings are the reason
+        other = s.status == "degraded" and not any(f.code in DEGRADING for f in s.findings)
+        for f in s.findings:
+            if s.status == "ok":
+                r = 3
+            elif f.code in STATE_CODES:
+                r = 2
+            elif s.status == "error":
+                r = 0
+            else:
+                r = 1 if other or f.code in DEGRADING else 3
+            rank[f.code] = min(r, rank.get(f.code, r))
+            count[f.code] = count.get(f.code, 0) + 1
+    codes = sorted(rank, key=rank.__getitem__)  # stable: step order within a rank
+    problems = sum(r < 3 for r in rank.values())
+    return ", ".join(f"{c} ({count[c]})" for c in codes[: max(problems, NTFY_CODES)])
+
+
 def notify(report: DailyReport, url: str | None, *, transport=None) -> bool:
     """POST a short message to ntfy on degraded or error; never raises (a failed notification
     is noted in the report, not a run failure)."""
     if not url or report.status == "ok":
         return False
-    errors = [f.code for s in report.steps for f in s.findings][:5]
+    findings = _ntfy_findings(report.steps) or "-"
     body = (
         f"macro-data daily {report.status}: "
-        f"{len(report.missing_releases)} missing release(s); findings {', '.join(errors) or '-'}"
+        f"{len(report.missing_releases)} missing release(s); findings {findings}"
     )
     try:
         with httpx.Client(transport=transport, timeout=30) as c:
